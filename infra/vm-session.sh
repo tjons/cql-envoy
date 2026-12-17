@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Runs ON THE BUILD VM, as the build user, inside tmux:
+#
+#   tmux new-session -d -s session '~/cql-envoy/infra/vm-session.sh'
+#
+# Builds stock Envoy contrib and checks the binary, then overlays the cql_proxy
+# extension and builds and tests it. Every step's output and a one-line status
+# go to the cache volume, so the results survive the idle reaper deleting the
+# server and do not depend on anyone staying connected.
+set -u
+
+out="/srv/envoy-build/persist/logs/session-$(date -u +%Y%m%dT%H%M%S)"
+mkdir -p "$out"
+status="$out/status"
+ln -sfn "$out" /srv/envoy-build/persist/logs/session-latest
+
+step() {
+  local name=$1; shift
+  echo "$(date -u +%T) START $name" >> "$status"
+  local start=$SECONDS rc=0
+  "$@" > "$out/$name.log" 2>&1 || rc=$?
+  echo "$(date -u +%T) END   $name rc=$rc secs=$((SECONDS - start))" >> "$status"
+  return "$rc"
+}
+in_container() { envoy-build run "$1"; }
+
+t=//contrib/cql_proxy/filters/network/test
+
+step base-build   in_container 'bazel build //contrib/exe:envoy-static'
+step base-version in_container 'bazel-bin/contrib/exe/envoy-static --version'
+step overlay      "$HOME/cql-envoy/envoy/overlay.sh" /srv/envoy
+step cql-libs     in_container 'bazel build -k //third_party/cql/...'
+step filter       in_container 'bazel build -k //contrib/cql_proxy/filters/network/source:config'
+step tests-build  in_container "bazel build -k $t/..."
+step unit-tests   in_container "bazel test --test_output=errors $t:cql_filter_test $t:config_test"
+step integration  in_container "bazel test --test_output=errors $t:cql_integration_test"
+step reject       in_container "bazel test --test_output=errors $t:cql_reject_integration_test"
+step binary       in_container 'bazel build //contrib/exe:envoy-static'
+echo "$(date -u +%T) ALL DONE" >> "$status"
