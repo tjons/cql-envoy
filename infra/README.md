@@ -104,8 +104,8 @@ other locations are higher in proportion and are not listed on the page.
 | | Type | vCPU | RAM | NVMe | Hourly (hel1) | Monthly cap hel1 / nbg1 / ash, hil |
 |---|---|---|---|---|---|---|
 | cheaper | `ccx43` | 16 dedicated AMD | 64 GB | 360 GB | 0.3766 | 234.99 / 276.49 / 279.99 |
-| **default** | `ccx53` | 32 dedicated AMD | 128 GB | 600 GB | 0.7267 | 453.49 / 533.99 / 538.99 |
-| faster | `ccx63` | 48 dedicated AMD | 192 GB | 960 GB | 1.1626 | 725.49 / 853.99 / 860.49 |
+| middle | `ccx53` | 32 dedicated AMD | 128 GB | 600 GB | 0.7267 | 453.49 / 533.99 / 538.99 |
+| **default** | `ccx63` | 48 dedicated AMD | 192 GB | 960 GB | 1.1626 | 725.49 / 853.99 / 860.49 |
 
 Cache volume: 0.0572 per GB per month, so the default 100 GB is 5.72 a month.
 It is billed while it exists, whether or not a server is attached.
@@ -119,11 +119,13 @@ Why these choices:
   x86_64 is also Envoy's primary CI platform. `cax41` works as a budget option
   if you cap Bazel (`build --jobs=12` in `user.bazelrc`); the playbook handles
   both architectures.
-- **`ccx53` as default.** 4 GB of RAM per core means Bazel can run unconstrained
-  (Envoy's `ci/README.md` asks for at least 2 GB per core), with room left for
-  the three-node Cassandra test bed. 600 GB of local NVMe holds the source,
-  output base and build image several times over, so no volume is needed for
-  capacity. At 0.73/h, an eight-hour working day costs about 5.80.
+- **`ccx63` as default.** The largest dedicated-vCPU type, chosen because the
+  idle reaper (below) keeps the bill to the hours actually used. 4 GB of RAM
+  per core means Bazel can run unconstrained (Envoy's `ci/README.md` asks for
+  at least 2 GB per core), with room left for the three-node Cassandra test
+  bed. At 1.16/h, an eight-hour working day costs about 9.30. Build times have
+  not been measured on any type, so whether 48 cores beat 32 by enough to
+  matter is unknown; `server_type = "ccx53"` is the step down.
 - **`hel1` as default location.** It is the cheapest location for every CCX
   type (about 16% below `ash`) and includes far more traffic. inf runs in
   `ash`; set `location = "ash"` if latency to the box matters more. The volume
@@ -135,10 +137,48 @@ Why these choices:
   inside `ENVOY_DOCKER_BUILD_DIR` because the Envoy build container only sees
   that directory and the source tree.
 
-Hetzner bills a server for as long as it exists, running or powered off, so
-`make down` at the end of a session, `make up && make configure` at the start
-of the next. If the disk cache outgrows the volume, raise `cache_volume_size`
+Hetzner bills a server for as long as it exists, running or powered off
+(<https://docs.hetzner.com/cloud/billing/faq/>), so the server has to be
+deleted, not stopped. `make down` does that by hand and the idle reaper does it
+automatically; `make up && make configure` starts the next session. If the disk cache outgrows the volume, raise `cache_volume_size`
 (then `resize2fs` on the VM) or delete `bazel-disk-cache/`.
+
+## Idle reaper
+
+`make configure` installs a timer on the VM that deletes the server through
+the Hetzner API when nobody is using it, so a forgotten `make down` costs at
+most the idle window. The cache volume is detached by the delete and kept.
+
+- **Idle** means all of: no established SSH connection, 1-minute load below
+  `reaper_load_threshold` (1.0), and no keepalive. After `reaper_idle_minutes`
+  (30) of that, the server is deleted.
+- **Hard cap:** after `reaper_max_uptime_hours` (24) the server is deleted
+  whatever it is doing, including mid-build.
+- **A running build keeps it alive** through the load check, so you can
+  detach from tmux and close the laptop. For a quiet job, run
+  `cql-keepalive 3h` on the VM. `cql-keepalive` alone shows the reaper's view.
+- **SSH sessions left open count as activity** until the uptime cap. Dead
+  ones (laptop asleep) are dropped after about three minutes.
+- **An idle test bed does not count** unless its load reaches the threshold;
+  the reaper stops its containers before deleting.
+
+The reaper needs a Hetzner API token on the VM:
+
+```sh
+export CQL_REAPER_HCLOUD_TOKEN=...   # read/write token for the server's project
+make configure
+```
+
+Hetzner tokens are scoped to a project, not to a server. The token sits in
+`/etc/cql-idle-reaper.env` (root only), but the `build` user is in the `docker`
+group and so can become root, and anyone who gets root on the VM can use the
+token against everything in that project. Put this VM in its own Hetzner
+project (its own token in `ENV_FILE` as `TF_VAR_hcloud_token`, and the SSH key
+uploaded there) so the token can reach nothing else. `make configure` refuses
+to run without the token; `ANSIBLE_ARGS='-e reaper_enabled=false'` opts out.
+
+After the reaper deletes the server, the tofu state still lists it. `make up`
+recreates it and `make down` clears it; either brings the state back in line.
 
 ## Untested
 
@@ -146,8 +186,13 @@ Nothing was applied, so everything past `tofu validate` and
 `ansible-playbook --syntax-check` is unverified. Points most likely to need a
 fix on the first real run:
 
+- **Idle reaper.** Only its busy/idle decisions were exercised, locally with
+  `--dry-run`. The delete call, the volume surviving it, the load threshold
+  against an idle test bed and tofu's handling of the vanished server are
+  unverified. On the first VM, run `cql-idle-reaper --dry-run` as root and
+  watch one real idle deletion before trusting it.
 - **Capacity.** On 2026-12-16 Hetzner's public pages marked the server types
-  as "currently unavailable". `tofu apply` will say if `ccx53` can't be
+  as "currently unavailable". `tofu apply` will say if `ccx63` can't be
   created in `hel1`; try another location or type.
 - **Image.** `fedora-43` matches inf but is near end of life; if Hetzner has
   dropped it, set `image` to the current Fedora.

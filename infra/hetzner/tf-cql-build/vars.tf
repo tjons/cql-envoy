@@ -23,7 +23,7 @@ variable "server_enabled" {
 variable "server_type" {
   description = "Hetzner server type. See README.md for the price table and the alternatives."
   type        = string
-  default     = "ccx53"
+  default     = "ccx63"
 }
 
 variable "location" {

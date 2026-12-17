@@ -41,6 +41,16 @@
     go_version: "1.27.5"
     go_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
     jdk_package: java-21-openjdk-devel
+    # Idle reaper: deletes this server through the Hetzner API when nobody is
+    # using it (see cql-idle-reaper.sh). The token is read from the environment
+    # of the machine running ansible and is never defaulted: it ends up on the
+    # VM, where anyone who gets root can use it against the whole Hetzner
+    # project it belongs to.
+    reaper_enabled: true
+    reaper_token: "{{ lookup('ansible.builtin.env', 'CQL_REAPER_HCLOUD_TOKEN') }}"
+    reaper_idle_minutes: 30
+    reaper_max_uptime_hours: 24
+    reaper_load_threshold: "1.0"
   tasks:
     # ---- packages ----
 
@@ -259,6 +269,130 @@
         block: |
           build --disk_cache={{ bazel_disk_cache }}
           common --repository_cache={{ bazel_repository_cache }}
+
+    # ---- idle reaper ----
+
+    - name: Require a Hetzner token for the idle reaper
+      ansible.builtin.assert:
+        that: reaper_token | length > 0
+        fail_msg: >-
+          Export CQL_REAPER_HCLOUD_TOKEN (a read/write token for the Hetzner
+          project this server is in) so the server can delete itself when idle,
+          or pass -e reaper_enabled=false to run without the reaper.
+      when: reaper_enabled | bool
+
+    # Dead clients (a laptop that went to sleep) are dropped after about three
+    # minutes, so they stop counting as activity.
+    - name: Drop dead SSH clients
+      ansible.builtin.copy:
+        dest: /etc/ssh/sshd_config.d/98-client-alive.conf
+        content: |
+          ClientAliveInterval 60
+          ClientAliveCountMax 3
+        owner: root
+        group: root
+        mode: '0644'
+      register: sshd_alive
+
+    - name: Reload sshd
+      ansible.builtin.systemd_service:
+        name: sshd.service
+        state: reloaded
+      when: sshd_alive.changed
+
+    - name: Create the keepalive directory
+      ansible.builtin.file:
+        path: /var/lib/cql-idle-reaper
+        state: directory
+        owner: root
+        group: "{{ build_user }}"
+        mode: '0775'
+
+    - name: Install the idle reaper scripts
+      ansible.builtin.copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+        owner: root
+        group: root
+        mode: '0755'
+      loop:
+        - { src: cql-idle-reaper.sh, dest: /usr/local/sbin/cql-idle-reaper }
+        - { src: cql-keepalive.sh, dest: /usr/local/bin/cql-keepalive }
+
+    - name: Write the idle reaper settings
+      ansible.builtin.copy:
+        dest: /etc/cql-idle-reaper.env
+        content: |
+          HCLOUD_TOKEN={{ reaper_token }}
+          IDLE_MINUTES={{ reaper_idle_minutes }}
+          MAX_UPTIME_HOURS={{ reaper_max_uptime_hours }}
+          LOAD_THRESHOLD={{ reaper_load_threshold }}
+          SSH_PORT={{ ansible_port }}
+          CACHE_MOUNT={{ cache_mount }}
+        owner: root
+        group: root
+        mode: '0600'
+      no_log: true
+      when: reaper_enabled | bool
+
+    - name: Install the idle reaper units
+      ansible.builtin.copy:
+        dest: "/etc/systemd/system/{{ item.name }}"
+        content: "{{ item.content }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop:
+        - name: cql-idle-reaper.service
+          content: |
+            [Unit]
+            Description=Delete this server when it is idle (cql-envoy)
+            After=network-online.target
+            Wants=network-online.target
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/cql-idle-reaper
+        - name: cql-idle-reaper.timer
+          content: |
+            [Unit]
+            Description=Run the idle reaper every two minutes
+
+            [Timer]
+            OnBootSec=5min
+            OnUnitActiveSec=2min
+            AccuracySec=15s
+
+            [Install]
+            WantedBy=timers.target
+      loop_control:
+        label: "{{ item.name }}"
+
+    # Fails the play if the token cannot see this server, so a bad token is
+    # found now and not when the server should have deleted itself.
+    - name: Check the reaper's token can see this server
+      ansible.builtin.shell: |
+        set -eu
+        . /etc/cql-idle-reaper.env
+        id=$(curl -fsS --max-time 10 http://169.254.169.254/hetzner/v1/metadata/instance-id)
+        curl -fsS --max-time 30 -o /dev/null -H "Authorization: Bearer ${HCLOUD_TOKEN}" \
+          "https://api.hetzner.cloud/v1/servers/${id}"
+      changed_when: false
+      no_log: true
+      when: reaper_enabled | bool
+
+    - name: Enable the idle reaper timer
+      ansible.builtin.systemd_service:
+        name: cql-idle-reaper.timer
+        daemon_reload: true
+        enabled: "{{ reaper_enabled | bool }}"
+        state: "{{ 'started' if reaper_enabled | bool else 'stopped' }}"
+
+    - name: Remove the reaper's token when the reaper is disabled
+      ansible.builtin.file:
+        path: /etc/cql-idle-reaper.env
+        state: absent
+      when: not (reaper_enabled | bool)
 
     # ---- smoke checks ----
 
