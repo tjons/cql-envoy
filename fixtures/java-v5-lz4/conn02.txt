@@ -2,11 +2,11 @@
 # note: switched to v5 segment framing after STARTUP (offset 269)
 # note: 44 segments (19 compressed), all CRCs valid
 > v5 s=     0 STARTUP        f=-   len=    260 CLIENT_ID=461f8375-205b-4489-8518-2d30d9816c55 COMPRESSION=lz4 CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
-> v5 s=     0 AUTH_RESPONSE  f=C   len=     21 <compressed body>
-> v5 s=     0 QUERY          f=C   len=     47 <compressed body>
-> v5 s=     0 QUERY          f=C   len=     23 <compressed body>
-> v5 s=     0 QUERY          f=C   len=     50 <compressed body>
-> v5 s=     0 QUERY          f=C   len=     87 <compressed body>
+> v5 s=     0 AUTH_RESPONSE  f=C   len=     21 token=<17 bytes, redacted>
+> v5 s=     0 QUERY          f=C   len=     47 cl=ONE q="SELECT cluster_name FROM system.local"
+> v5 s=     0 QUERY          f=C   len=     23 cl=ONE q="USE "testbed""
+> v5 s=     0 QUERY          f=C   len=     50 cl=LOCAL_QUORUM q="DROP TABLE IF EXISTS users"
+> v5 s=     0 QUERY          f=C   len=     87 cl=LOCAL_QUORUM q="CREATE TABLE users (id uuid PRIMARY KEY, name text, email text)"
 > v5 s=     0 SEGMENT        f=-   len=     93 <compressed segment, self_contained=True>
 > v5 s=     0 SEGMENT        f=-   len=    104 <compressed segment, self_contained=True>
 > v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
@@ -19,33 +19,33 @@
 > v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
 > v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
 > v5 s=     0 SEGMENT        f=-   len=    144 <compressed segment, self_contained=True>
-> v5 s=     0 PREPARE        f=C   len=     32 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     32 q="INSERT INTO users JSON ?"
 > v5 s=     0 SEGMENT        f=-   len=     86 <compressed segment, self_contained=True>
 > v5 s=     0 SEGMENT        f=-   len=     81 <compressed segment, self_contained=True>
-> v5 s=     0 PREPARE        f=C   len=     82 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     82 q="SELECT line, sku, qty FROM line_items WHERE tenant_id = ? AND order_id = ?"
 > v5 s=     0 SEGMENT        f=-   len=    104 <compressed segment, self_contained=True>
 > v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
 > v5 s=     0 SEGMENT        f=-   len=    123 <compressed segment, self_contained=True>
-> v5 s=     0 PREPARE        f=C   len=     75 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     62 <compressed body>
-> v5 s=     0 EXECUTE        f=C   len=     66 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     77 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     43 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     45 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     75 q="SELECT * FROM line_items WHERE tenant_id = ? AND order_id IN (?, ?)"
+> v5 s=     0 PREPARE        f=C   len=     62 q="SELECT * FROM line_items WHERE qty > ? ALLOW FILTERING"
+> v5 s=     0 EXECUTE        f=C   len=     66 id=127b8cbe20cb result_md=40d97205a159 cl=LOCAL_QUORUM
+> v5 s=     0 PREPARE        f=C   len=     77 q="SELECT * FROM line_items WHERE token(tenant_id, order_id) > ? LIMIT 5"
+> v5 s=     0 PREPARE        f=C   len=     43 q="SELECT * FROM users WHERE email = ?"
+> v5 s=     0 PREPARE        f=C   len=     45 q="SELECT JSON * FROM users WHERE id = ?"
 > v5 s=     0 SEGMENT        f=-   len=     77 <compressed segment, self_contained=True>
-> v5 s=     0 PREPARE        f=C   len=     46 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     74 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     46 q="UPDATE users SET name = ? WHERE id = ?"
+> v5 s=     0 PREPARE        f=C   len=     74 q="INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS"
 > v5 s=     0 SEGMENT        f=-   len=     62 <compressed segment, self_contained=True>
-> v5 s=     0 PREPARE        f=C   len=     77 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     77 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     77 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     67 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     40 <compressed body>
-> v5 s=     0 QUERY          f=C   len=    101 <compressed body>
-> v5 s=     0 PREPARE        f=C   len=     48 <compressed body>
-> v5 s=     0 QUERY          f=C   len=     22 <compressed body>
-> v5 s=     0 QUERY          f=C   len=     35 <compressed body>
-> v5 s=     0 QUERY          f=C   len=     23 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     77 q="UPDATE page_views SET hits = hits + 1 WHERE tenant_id = ? AND day = ?"
+> v5 s=     0 PREPARE        f=C   len=     77 q="UPDATE page_views SET hits = hits + 2 WHERE tenant_id = ? AND day = ?"
+> v5 s=     0 PREPARE        f=C   len=     77 q="UPDATE page_views SET hits = hits + 3 WHERE tenant_id = ? AND day = ?"
+> v5 s=     0 PREPARE        f=C   len=     67 q="SELECT hits FROM page_views WHERE tenant_id = ? AND day = ?"
+> v5 s=     0 PREPARE        f=C   len=     40 q="SELECT * FROM users WHERE id = ?"
+> v5 s=     0 QUERY          f=C   len=    101 cl=ONE q="SELECT * FROM system_traces.events WHERE session_id = ?"
+> v5 s=     0 PREPARE        f=C   len=     48 q="SELECT * FROM no_such_table WHERE id = ?"
+> v5 s=     0 QUERY          f=C   len=     22 cl=ONE q="USE "system""
+> v5 s=     0 QUERY          f=C   len=     35 cl=LOCAL_QUORUM q="USE testbed"
+> v5 s=     0 QUERY          f=C   len=     23 cl=ONE q="USE "testbed""
 # response bytes=5181 frames=45
 # note: switched to v5 segment framing after AUTHENTICATE (offset 58)
 # note: 44 segments (25 compressed), all CRCs valid

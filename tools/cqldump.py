@@ -101,7 +101,9 @@ def clip(s, n=110):
 
 def summarize(version, flags, opcode, body, is_response):
     """Short human summary of a frame body. Returns (summary, error_or_None)."""
-    if flags & FLAG_COMPRESSION:
+    # v5 compresses whole segments, never envelope bodies. The Java driver still sets
+    # the legacy flag on v5 envelopes when LZ4 is negotiated, so ignore it there.
+    if flags & FLAG_COMPRESSION and version < 5:
         return "<compressed body>", None
     r = Reader(body)
     extra = []

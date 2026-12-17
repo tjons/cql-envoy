@@ -1,10 +1,11 @@
 # Plan: CQL (Cassandra Native Protocol) Proxy for Envoy
 
-Status: **draft v4. Requirements settled (§1). Default topology mode changed to
-"mirrored" to protect driver performance (§4.4). mTLS identity delegation is
-deferred (§4.7). Phase 0 is mostly done (§7); the Envoy build environment is
-blocked on disk space (docs/dev-environment.md). The architecture spike (§3) is
-next.**
+Status: **draft v5 (2026-12-17). Requirements settled (§1). Target is Cassandra
+5.0 and later only. Architecture decided: a bespoke inline filter in front of
+`tcp_proxy` (§3). Default topology mode is "mirrored" (§4.4). mTLS identity
+delegation is deferred (§4.7). Phase 0 and the spikes are done; the codec exists
+(`codec/`). Next: topology rewriter, statement analyzer, then the Envoy filter
+on the build VM (§7).**
 
 > Several claims below come from memory of the Envoy and Cassandra codebases,
 > driver behavior, and the CQL specs (`native_protocol_v4.spec`,
@@ -43,7 +44,7 @@ matters for mTLS. **Verified on Cassandra 5.0.9 (test bed):** the
 
 | Area | Detail |
 |---|---|
-| Frame header (v3/v4) | 9 bytes: `version` (top bit 0 = request, 1 = response), `flags`, `stream` (int16), `opcode`, `length` (int32). Decline anything below v3. |
+| Frame header (v3/v4) | 9 bytes: `version` (top bit 0 = request, 1 = response), `flags`, `stream` (int16), `opcode`, `length` (int32). Decline protocol versions below v3; forward DSE version probes (§3). |
 | v5 framing | Messages travel inside CRC-protected **segments** (6-byte header uncompressed, 8-byte LZ4; payload at most 0x1FFFF bytes). Header CRC24 (init 0x875060, poly 0x1974F0B) and payload CRC32 (IEEE, seeded with `FA 2D 55 CA`), all little-endian. **Verified with fixtures:** both directions switch right after the server's READY or AUTHENTICATE reply to STARTUP, so AUTH_RESPONSE is already segment-framed. |
 | Handshake | `STARTUP` → `READY`, or `AUTHENTICATE` → `AUTH_RESPONSE`/`AUTH_CHALLENGE`… → `AUTH_SUCCESS`. PasswordAuthenticator uses one PLAIN token. |
 | Multiplexing | Up to 32k stream IDs in flight, out-of-order responses, negative IDs for EVENTs |
@@ -54,31 +55,47 @@ matters for mTLS. **Verified on Cassandra 5.0.9 (test bed):** the
 
 ---
 
-## 3. Architecture decision: `generic_proxy` codec or a bespoke filter
+## 3. Architecture decision: a bespoke filter in front of `tcp_proxy`
 
-`envoy.filters.network.generic_proxy` supplies a codec extension point, a chain
-of L7 filters, route matching, upstream handling (including a mode that binds one
-upstream connection per downstream connection), access logs, tracing and stats.
-**[verify location, stability, codec API]**
+**Decided 2026-12-16** from a source-reading spike against envoyproxy/envoy
+`3509bdc5` (`docs/generic-proxy-spike.md`). Nothing was built or measured.
 
-**Spike (week 1–2): can generic_proxy handle each of these?**
-1. **Bound upstream connections** opened when the downstream connection starts,
-   with the upstream host chosen from the **destination port** or listener (for
-   mirrored mode).
-2. Handshake frames passing through in both directions, including multi-step
-   auth challenges.
-3. **Rewriting responses** (results of `system.local`/`system.peers(_v2)`,
-   `SUPPORTED`, EVENT payloads) in an L7 filter or the codec.
-4. **Answering locally** with a CQL `ERROR` on a given stream (authz deny,
-   `UNPREPARED`).
-5. **Server-pushed frames** (EVENT) reaching the downstream without a matching
-   request.
-6. **Per-connection state** that filters can see (role, peer identity, keyspace,
-   protocol version, the prepared-statement view).
-7. **Overhead per request** low enough for the §6.1 budget.
+The proxy is a non-terminal `Network::Filter` (read and write) placed in front
+of `envoy.filters.network.tcp_proxy`, the same shape as `postgres_proxy`.
+`tcp_proxy` (stable) supplies the bound 1:1 upstream connection, the cluster
+per filter chain (so per destination port), and flow control. The filter uses
+the Envoy-independent libraries in this repo (`codec/`, and the topology
+rewriter and statement analyzer to come).
 
-If items 1–6 fit and 7 passes, use generic_proxy. Otherwise build a bespoke filter
-on the same codec library.
+`envoy.filters.network.generic_proxy` was rejected because:
+1. **It has no server-push path.** Upstream frames whose stream ID has no
+   pending request are logged and dropped, so CQL EVENT frames cannot reach the
+   client.
+2. **It has no pass-through path and no backpressure.** Every frame costs a
+   per-request stream, filter chain and route match, and its watermark
+   callbacks are empty. That rules out the header-only fast path (§4.1).
+3. **It is alpha with a single owner**, and fixing 1 and 2 would mean carrying
+   private patches to core Envoy, since nothing from this project goes
+   upstream.
+
+**Still to prove on the build VM:**
+- Swallowing one request and injecting a local `ERROR` on its stream while the
+  connection stays open. The pieces exist (`injectWriteDataToFilterChain`), but
+  there is no in-tree precedent; `postgres_proxy` injects and then closes.
+- Ordering of an injected reply against in-flight upstream writes, especially
+  inside v5 segments.
+- `tcp_proxy` flow control with a filter holding a partial frame, and getting
+  the upstream host for per-request access logs.
+- Fallback if `tcp_proxy` is too rigid: a terminal filter that owns its
+  upstream through the TCP connection pool.
+
+**DSE version probes (decided 2026-12-17).** The Python and Java drivers open
+with OPTIONS at DSE versions 0x42 then 0x41, each on a new connection, and rely
+on Cassandra's `Protocol_error` (sent with a v5 header) to step down to v5. The
+proxy **forwards these frames and Cassandra's reply untouched** instead of
+answering itself, so negotiation behaves exactly as it does direct. The codec
+supports this through its `onUnsupportedVersion` hook. Real protocol versions
+below v3 are still declined.
 
 ---
 
@@ -309,18 +326,20 @@ Design choices that serve the budget:
 
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| **P0: groundwork** | Upstream issue and sponsor; dev env (`ci/run_envoy_docker.sh` on arm64; on the Asahi 16K-page kernel try `--define tcmalloc=disabled` if Envoy crashes); docker-compose test bed (Cassandra 5.0 multi-node, PasswordAuthenticator, audit log on); capture gocql, Python and Java driver pcaps; **baseline benchmarks for a direct connection** | Fixtures and baseline numbers committed |
-| | **Progress (2026-12-03):** ✅ 3-node 5.0 test bed (auth, authz, audit). ✅ gocql fixtures for v3/v4/v5, negotiation, snappy, lz4 (v4 and v5) and bad credentials; all decode with `tools/cqldump.py`, v5 CRCs valid. ✅ Direct baseline (`bench/results/2026-12-03-direct.txt`). ✅ Upstream issue drafted (`docs/upstream-issue-draft.md`, not posted). ✅ Python and Java 4.x driver fixtures (2026-12-16). ✅ generic_proxy spike (`docs/generic-proxy-spike.md`): bespoke filter recommended. ⏳ Envoy build env: Hetzner VM code in `infra/`, not yet applied. | |
-| **P1: spikes** | (a) generic_proxy questions (§3); (b) a **driver compatibility matrix for mirrored mode**: peers_v2 port support and contact-point reconciliation in gocql, Java 4.x, Python and Node | Architecture decision; list of supported drivers per mode |
-| **P2: codec** | §4.1 for v4 with a header-only fast path, plus fuzzers | Every fixture round-trips; fuzzer clean |
-| **P3: mirrored proxy MVP** | Contact port and per-node ports; bound passthrough; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |
-| **P4: authz v1** | Analyzer (parsed at PREPARE); keyspace/table/operation constraints; `Unauthorized` on the stream | Policy matrix; budget still met |
+| **P0: groundwork** ✅ | Dev env (`ci/run_envoy_docker.sh` on arm64; on the Asahi 16K-page kernel try `--define tcmalloc=disabled` if Envoy crashes); docker-compose test bed (Cassandra 5.0 multi-node, PasswordAuthenticator, audit log on); capture gocql, Python and Java driver pcaps; **baseline benchmarks for a direct connection** | Fixtures and baseline numbers committed |
+| | **Progress (2026-12-03):** ✅ 3-node 5.0 test bed (auth, authz, audit). ✅ gocql fixtures for v3/v4/v5, negotiation, snappy, lz4 (v4 and v5) and bad credentials; all decode with `tools/cqldump.py`, v5 CRCs valid. ✅ Direct baseline (`bench/results/2026-12-03-direct.txt`). The upstream issue draft (`docs/upstream-issue-draft.md`) stays local and will not be posted. ✅ Python and Java 4.x driver fixtures (2026-12-16). ✅ generic_proxy spike (`docs/generic-proxy-spike.md`): bespoke filter recommended. ⏳ Envoy build env: Hetzner VM code in `infra/`, not yet applied. | |
+| **P1: spikes** ✅ | (a) generic_proxy questions (§3); (b) a **driver compatibility matrix for mirrored mode** | Done 2026-12-16: bespoke filter (§3). gocql, Python and Java use `peers_v2` and `native_port`; Node and the gocql contact-point run are in progress. |
+| **P2: codec** ✅ | §4.1: v3/v4 frames, **v5 segments**, header-only fast path, typed bodies, fuzzer (`codec/`) | Done 2026-12-16: every uncompressed fixture round-trips byte-for-byte; fuzzer clean. No compressor on the write side. |
+| **P2b: libraries (local, no Envoy)** | Topology rewriter (§4.5) in `topology/`; statement analyzer (§4.2) and typed value comparison in `analyzer/` | Fixture-driven tests pass; fuzzers clean |
+| **P3: mirrored proxy MVP** | The Envoy filter in `contrib/` (§3) on the build VM: contact port and per-node ports; bound passthrough through `tcp_proxy`; **v4 and v5**; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI. Settles the contact-port problem (§4.4) and the open items in §3. | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |
+| **P4: authz v1** | Analyzer wired in (parsed at PREPARE); keyspace/table/operation constraints; `Unauthorized` on the stream | Policy matrix; budget still met |
 | **P5: authz v2** | Schema cache (passive, active optional); partition-key extraction; `require_partition_key`; §5.3 pitfalls | Partition-key matrix; budget still met |
 | **P6: collapsed mode** | Single-node façade for legacy clients | Works for drivers without peers_v2 |
-| **P7: breadth** | LZ4 (earlier if §6.1 needs it), v5 framing, ext_authz, tracing, per-table stats, Scylla | As needed |
+| **P7: breadth** | LZ4 on the write side (earlier if §6.1 needs it), ext_authz, tracing, per-table stats | As needed |
 | **Deferred** | mTLS identity delegation (§4.7) | Needs the trust-domain CA decision |
 
-First upstream PR target: **P2 + P3**.
+Nothing from this project is posted upstream. The extension lives in a private
+fork of `envoyproxy/envoy` under `contrib/`.
 
 ---
 
