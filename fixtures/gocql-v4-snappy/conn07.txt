@@ -1,0 +1,14 @@
+# request bytes=322 frames=6
+> v4 s=     1 OPTIONS        f=-   len=      0
+> v4 s=    64 STARTUP        f=-   len=    122 COMPRESSION=snappy CQL_VERSION=3.0.0 DRIVER_NAME=github.com/apache/cassandra-gocql-driver DRIVER_VERSION=v2.2.0
+> v4 s=   128 AUTH_RESPONSE  f=C   len=     23 <compressed body>
+> v4 s=   192 QUERY          f=C   len=     22 <compressed body>
+> v4 s=   256 PREPARE        f=C   len=     48 <compressed body>
+> v4 s=   320 EXECUTE        f=C   len=     53 <compressed body>
+# response bytes=750 frames=6
+< v4 s=     1 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v4 s=    64 AUTHENTICATE   f=C   len=     51 <compressed body>
+< v4 s=   128 AUTH_SUCCESS   f=C   len=      6 <compressed body>
+< v4 s=   192 RESULT         f=C   len=     15 <compressed body>
+< v4 s=   256 RESULT         f=CW  len=    430 <compressed body>
+< v4 s=   320 ERROR          f=C   len=     92 <compressed body>

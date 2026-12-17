@@ -1,0 +1,345 @@
+# Plan: CQL (Cassandra Native Protocol) Proxy for Envoy
+
+Status: **draft v4. Requirements settled (§1). Default topology mode changed to
+"mirrored" to protect driver performance (§4.4). mTLS identity delegation is
+deferred (§4.7). Phase 0 is mostly done (§7); the Envoy build environment is
+blocked on disk space (docs/dev-environment.md). The architecture spike (§3) is
+next.**
+
+> Several claims below come from memory of the Envoy and Cassandra codebases,
+> driver behavior, and the CQL specs (`native_protocol_v4.spec`,
+> `native_protocol_v5.spec`). Items marked **[verify]** must be checked before
+> design decisions rest on them.
+
+---
+
+## 1. Requirements and constraints
+
+| # | Requirement | What it means for the design |
+|---|---|---|
+| R1 | **Observability**: protocol stats, latency, errors, per-request access logs | Every request is decoded and matched to its response |
+| R2 | **Access management** at **keyspace + table + partition-key** granularity | Envoy parses statements and refuses individual requests with a CQL error. It **adds to** Cassandra's role grants and never replaces them. |
+| R3 | **Traffic management**: clients configure **one VIP** as the contact point, and service discovery decides which nodes are reachable | Envoy rewrites the topology drivers see (§4.5) |
+| R4 | **Existing username/password drivers keep working unmodified** | The auth handshake passes through, whatever the authenticator |
+| R5 | **Cassandra role permissions and audit are kept** | Every upstream connection authenticates **as the client's own role**. No shared service account for client traffic. |
+| R6 | **No change in experience or performance** compared with a driver connected directly | Keep driver-side token awareness, per-host pools, retries and speculative execution. A strict latency budget for the proxy hop (§6.1). |
+| C1 | **Cassandra nodes are not touched**: no plugins, config or truststore changes | Rules out Cassandra-side auth plugins and transparent-source-IP tricks |
+| C2 | **No SPIRE assumed**, only the SPIFFE framework (X.509 SVIDs, trust domains, trust bundles) | Rules out the SPIRE Delegated Identity API |
+| D1 | mTLS identity delegation to Cassandra is **deferred** | mTLS clients keep sending username/password until it's built (§4.7) |
+
+**Audit identity.** Cassandra's audit log records the **authenticated role**
+(`user:`) for each event, along with source and destination addresses. Every
+upstream connection authenticates as the client (R5), so the audit log shows the
+right role through the proxy. The source address will be Envoy's, which is
+acceptable. With `MutualTlsAuthenticator`, the role is the one
+`identity_to_role` maps the certificate to, which is why delegation (§4.7)
+matters for mTLS. **Verified on Cassandra 5.0.9 (test bed):** the
+`FileAuditLogger` format is
+`user:<role>|host:<node>|source:<client ip>|port:…|timestamp:…|type:…|category:…|ks:…|scope:…|operation:<cql>`.
+
+---
+
+## 2. Protocol background
+
+| Area | Detail |
+|---|---|
+| Frame header (v3/v4) | 9 bytes: `version` (top bit 0 = request, 1 = response), `flags`, `stream` (int16), `opcode`, `length` (int32). Decline anything below v3. |
+| v5 framing | Messages travel inside CRC-protected **segments** (6-byte header uncompressed, 8-byte LZ4; payload at most 0x1FFFF bytes). Header CRC24 (init 0x875060, poly 0x1974F0B) and payload CRC32 (IEEE, seeded with `FA 2D 55 CA`), all little-endian. **Verified with fixtures:** both directions switch right after the server's READY or AUTHENTICATE reply to STARTUP, so AUTH_RESPONSE is already segment-framed. |
+| Handshake | `STARTUP` → `READY`, or `AUTHENTICATE` → `AUTH_RESPONSE`/`AUTH_CHALLENGE`… → `AUTH_SUCCESS`. PasswordAuthenticator uses one PLAIN token. |
+| Multiplexing | Up to 32k stream IDs in flight, out-of-order responses, negative IDs for EVENTs |
+| Compression | Negotiated in STARTUP. Envoy must read bodies for authz, so v1 removes compression from negotiation, and LZ4 comes later (§6.1 says why it matters). |
+| Prepared statements | The ID is an MD5 of query + keyspace and belongs to a **node** (`UNPREPARED` otherwise). The PREPARED result carries `pk_indexes` and bind types. |
+| Topology | Drivers read `system.local` / `system.peers(_v2)` and connect to every node listed. `peers_v2` carries `native_port`, which allows **ports per node on one IP**. **gocql v2.2.0: confirmed.** It queries `system.peers_v2` and uses `native_port` as the host port (`host_source.go`). Java, Python and Node are still to check (P1). |
+| Observed in fixtures | Cassandra 5.0 `SUPPORTED`: `PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta`, `COMPRESSION=snappy,lz4`. With version 0, gocql negotiates straight to v5. Cassandra attaches a **warning to every PREPARE made under `USE <keyspace>`**, so warning-flag parsing is a hot-path concern. Batch-size warnings only fire for multi-partition batches. |
+
+---
+
+## 3. Architecture decision: `generic_proxy` codec or a bespoke filter
+
+`envoy.filters.network.generic_proxy` supplies a codec extension point, a chain
+of L7 filters, route matching, upstream handling (including a mode that binds one
+upstream connection per downstream connection), access logs, tracing and stats.
+**[verify location, stability, codec API]**
+
+**Spike (week 1–2): can generic_proxy handle each of these?**
+1. **Bound upstream connections** opened when the downstream connection starts,
+   with the upstream host chosen from the **destination port** or listener (for
+   mirrored mode).
+2. Handshake frames passing through in both directions, including multi-step
+   auth challenges.
+3. **Rewriting responses** (results of `system.local`/`system.peers(_v2)`,
+   `SUPPORTED`, EVENT payloads) in an L7 filter or the codec.
+4. **Answering locally** with a CQL `ERROR` on a given stream (authz deny,
+   `UNPREPARED`).
+5. **Server-pushed frames** (EVENT) reaching the downstream without a matching
+   request.
+6. **Per-connection state** that filters can see (role, peer identity, keyspace,
+   protocol version, the prepared-statement view).
+7. **Overhead per request** low enough for the §6.1 budget.
+
+If items 1–6 fit and 7 passes, use generic_proxy. Otherwise build a bespoke filter
+on the same codec library.
+
+---
+
+## 4. Components
+
+### 4.1 CQL codec library (shared, independent of Envoy)
+- Decoder and **encoder** for v3/v4, then v5 segments.
+- Typed parsers and serializers: query parameters (positional and named, unset),
+  BATCH, RESULT metadata and rows (for rewriting topology), ERROR bodies by code.
+- Zero-copy fast path: requests and responses that need no inspection or rewrite
+  are forwarded **without decoding the body** (header-only), which matters for R6.
+- Enforces `max_frame_size`; tolerates partial reads; fuzzed from day one.
+
+### 4.2 CQL statement analyzer
+- Hand-written lexer and parser for the DML/DDL subset. Produces the operation,
+  keyspace, table and partition-key restrictions.
+- Parse **once per PREPARE** and cache the result by prepared ID, so EXECUTE (the
+  hot path) never parses CQL. Non-prepared QUERY strings use an LRU of parse
+  results.
+- Unparseable statements are denied only on tables that have partition-key
+  policies (fail closed there); everywhere else they are allowed (Cassandra
+  enforces grants).
+
+### 4.3 Schema cache
+- Partition-key columns and types, needed to authorize non-prepared QUERYs.
+- **Passive by default:** learned from drivers' own `system_schema` queries and
+  their results, which every driver runs at startup and on `SCHEMA_CHANGE`.
+- **Optional active mode:** a dedicated low-privilege Envoy role with `SELECT` on
+  `system_schema` only, used just for metadata. This is a role created through
+  CQL, not a change on the nodes, so it fits C1.
+- Not needed for EXECUTE, which gets its types from PREPARED metadata.
+
+### 4.4 Topology and session modes
+
+Every mode uses **bound connections**: each downstream connection is paired 1:1
+with one upstream connection, and the auth handshake passes through unchanged.
+Envoy keeps no credentials. Any authenticator works. `USE`, prepared statements
+and `REGISTER` behave exactly as they do with a direct connection.
+
+**Mirrored mode (default): keeps driver behavior and performance (R6)**
+- The VIP exposes a **contact port** (for example 9042) plus **one port per
+  Cassandra node** (for example 19001…190NN).
+- Envoy rewrites `system.peers_v2` (and `system.local`) so every node the driver
+  sees is advertised as **`VIP:<that node's port>`**, with its **real tokens,
+  host_id, DC and rack**.
+- The driver stays fully token-aware and DC-aware. It keeps its own pool per host,
+  its retries to the next host, speculative execution, and host up/down tracking.
+  It just reaches every host through Envoy.
+- Each driver connection is authenticated by the driver itself, so routing to the
+  owning replica costs **no credential replay**. This replaces draft v3's
+  "fan-out mode" and its plaintext-password risk.
+- Envoy routes a node port → that specific node (per-node clusters, or one cluster
+  with subset LB on a `host_id` metadata key). The control plane generates this
+  from service discovery.
+- **Service discovery decides who is visible:** peer rows for nodes not in the
+  EDS set are removed, so the driver never learns about hosts Envoy can't reach.
+- The port mapping (host_id → port) comes from **EDS endpoint metadata**, set by
+  the control plane. It must be stable for the life of a node and identical across
+  every Envoy replica behind the VIP.
+- **[verify]** each driver's handling when the contact point (`VIP:9042`) and
+  the `system.local` row (`VIP:<port>`) differ: duplicate host entries, or a
+  control connection that reconnects to a different node than it thinks. Fallback:
+  make the contact port deterministic per Envoy replica, or route the
+  contact-port connection to the node the rewritten local row names.
+
+**Collapsed mode (optional): for clients without `peers_v2` or that can only reach
+one port**
+- Envoy presents a single node (VIP:9042, full token ring, empty peers). It
+  spreads connections across nodes with its own LB.
+- Costs: no token awareness (an extra coordinator hop), and the driver sees one
+  "host", so it can't retry or speculate on another host. **This degrades the
+  driver's behavior and is not the default.**
+
+### 4.5 Topology rewriting details
+- Rewrite rows of `system.local`, `system.peers` and `system.peers_v2`:
+  `rpc_address`/`native_address` → VIP, `native_port` → the mapped port
+  (`peers_v2` only), and drop rows not in EDS. Keep tokens, host_id, DC, rack,
+  schema_version and release_version unchanged.
+- Rewrite the addresses in EVENT payloads: map them in `TOPOLOGY_CHANGE` /
+  `STATUS_CHANGE` (inet, port) and drop events for nodes not in EDS.
+- Legacy `system.peers` has no port column. In mirrored mode, drivers that read
+  only `peers` would get the wrong port, so detect this and recommend collapsed
+  mode for them.
+- Rewriting is limited to these few result sets and events, matched by
+  query-string fingerprint on PREPARE/QUERY. Every other result passes through
+  without decoding.
+
+### 4.6 Upstream discovery and health
+- Nodes come from EDS, k8s or DNS. The control plane derives per-node routes and
+  ports.
+- Active health checks (a CQL `OPTIONS` checker could be a small extension) and
+  outlier detection. Unhealthy nodes are marked down by rewriting a
+  `STATUS_CHANGE` event, or by refusing that node's port, so the driver's own
+  failover takes over.
+- No retries inside Envoy. Driver retry and speculative-execution policies keep
+  working as they do today (mirrored mode).
+
+### 4.7 Identity
+
+**Username/password clients:** bound passthrough. Envoy reads the username from
+the PLAIN token for its own policy and logs, and **trusts it only after upstream
+`AUTH_SUCCESS`**. Passwords are never logged or kept.
+
+**mTLS / SPIFFE clients: deferred (D1).** Envoy terminates the client's TLS, so
+the upstream TLS session carries Envoy's certificate and Cassandra 5's
+`MutualTlsAuthenticator` would map every connection to Envoy's role.
+
+Under C1 and C2, only one option is left:
+- **Envoy-issued delegated SVIDs.** Envoy holds a signing key **chained to the
+  SPIFFE trust domain's existing trust bundle**, so Cassandra already trusts it
+  and needs no change on the nodes. For each bound upstream connection it creates
+  a short-lived X.509 SVID with the **same SPIFFE ID** as the downstream peer.
+  - Needs: the trust-domain operator to issue Envoy an intermediate CA (ideally
+    with URI name constraints for the allowed ID prefix, **[verify Java PKIX
+    enforcement of URI name constraints]**); an Envoy extension that chooses or
+    creates the upstream client cert per connection **[verify what exists]**.
+  - Risk: Envoy's key can impersonate any identity in its constrained scope.
+    Use an HSM or KMS-backed key, very short lifetimes, and audit what is issued.
+- Ruled out: SPIRE Delegated Identity (C2), Cassandra-side proxy-auth plugin (C1),
+  TLS passthrough (loses R1 to R3).
+
+**Until then:** mTLS client → Envoy (Envoy policy uses the SPIFFE ID), and the
+client also sends username/password, which passes through to Cassandra
+(PasswordAuthenticator or `MutualTlsWithPasswordFallbackAuthenticator`).
+
+---
+
+## 5. Access management design (Envoy layer)
+
+### 5.1 Policy model (sketch)
+```yaml
+authorization:
+  default_action: ALLOW            # Cassandra enforces keyspace/table grants; Envoy adds constraints
+  policies:
+    orders-tenant-acme:
+      principals:
+        - cql_role: { exact: "orders_svc" }                                  # after AUTH_SUCCESS
+        - authenticated: { principal_name: { exact: "spiffe://prod/ns/orders/sa/orders" } }
+      constraints:
+        - keyspace: orders
+          table: line_items
+          operations: [SELECT, INSERT, UPDATE, DELETE]
+          partition_key:
+            tenant_id: { exact: "acme" }
+          require_partition_key: true
+```
+- Implementation option: the unified matcher API with CQL data inputs
+  (`keyspace`, `table`, `operation`, `partition_key.<col>`, `cql_role`,
+  `principal`). ext_authz later, as an opt-in, since it adds latency.
+- A denied request returns `ERROR 0x2100 Unauthorized` on that stream, and the
+  connection stays open.
+- **Cost model:** requests for tables with no partition-key policy pay one hash
+  lookup on (keyspace, table, operation), which is already known from the cached
+  prepared analysis. Only constrained tables decode bound values.
+
+### 5.2 Getting partition keys
+| Request | Where the key comes from |
+|---|---|
+| EXECUTE | Bound values at `pk_indexes` from cached PREPARED metadata |
+| QUERY with literals | Cached parse result plus schema-cache types |
+| QUERY with bound values | Positions from the parse, types from the schema cache |
+| BATCH | Every statement. Deny the whole batch if any is denied. |
+| `INSERT … JSON` | Parse the JSON for the key columns |
+
+Unknown prepared ID on a constrained table → `UNPREPARED`, and the driver
+re-prepares through Envoy. Drivers already handle this, so it's invisible to
+the client.
+
+### 5.3 Pitfalls
+`IN` lists (all values must be allowed); queries with no partition-key
+restriction (scans, `ALLOW FILTERING`, SAI, `token()` ranges); comparing values
+by type; the **LWT read leak** (a failed `IF` returns the current row); views and
+indexes with different key layouts; never authorize by prepared ID alone.
+
+---
+
+## 6. Observability and performance
+
+### 6.1 Performance parity (R6)
+A proxy hop can't be free. Parity means **meeting an explicit budget,
+measured** against a direct driver connection on the same network:
+
+| Metric | Budget (proposed, to be agreed) |
+|---|---|
+| Added p50 latency | ≤ 0.2 ms |
+| Added p99 latency | ≤ 1 ms |
+| Throughput per Envoy core | Record a baseline in P0; no regression after P3 |
+| Driver failover time (node kill) | Same as direct ± 10% |
+| Token-aware hit rate (mirrored) | Same as direct |
+
+Design choices that serve the budget:
+- Mirrored mode keeps token awareness (avoiding the coordinator hop, which costs
+  more than the proxy hop).
+- Header-only forwarding for anything not inspected; topology rewriting only on
+  fingerprinted queries.
+- CQL parsing happens on PREPARE (cold path), not EXECUTE (hot path).
+- No per-request external calls by default.
+- **Compression:** removing it in v1 raises bytes on the wire for workloads that
+  benefit from LZ4. Measure it, and pull LZ4 support forward if the budget
+  requires it.
+- A benchmark harness runs in CI from P3 on (§8).
+
+### 6.2 Observability
+- **Stats:** connections, auth results, requests and responses by opcode, errors
+  by code, authz allowed/denied with reason, `UNPREPARED` sent by Envoy, decoder
+  errors, protocol versions, topology rewrites, EDS-filtered peers.
+- **Per-keyspace/table stats:** opt-in with an allowlist (too many metric series
+  otherwise).
+- **Latency histograms:** per opcode and per operation, upstream vs. total, so
+  proxy overhead is visible all the time.
+- **Per-request access logs:** `%CQL_ROLE%`, `%CQL_OPERATION%`,
+  `%CQL_KEYSPACE%`, `%CQL_TABLE%`, `%CQL_CONSISTENCY%`, `%CQL_ERROR_CODE%`,
+  `%CQL_AUTHZ_DECISION%`, the upstream host and the peer SPIFFE ID. Never log
+  bound values or passwords. Query text is opt-in and redactable.
+- **Tracing:** a span per request.
+
+---
+
+## 7. Phased delivery
+
+| Phase | Scope | Exit criteria |
+|---|---|---|
+| **P0: groundwork** | Upstream issue and sponsor; dev env (`ci/run_envoy_docker.sh` on arm64; on the Asahi 16K-page kernel try `--define tcmalloc=disabled` if Envoy crashes); docker-compose test bed (Cassandra 5.0 multi-node, PasswordAuthenticator, audit log on; plus 4.1); capture gocql, Python and Java driver pcaps; **baseline benchmarks for a direct connection** | Fixtures and baseline numbers committed |
+| | **Progress (2026-12-03):** ✅ 3-node 5.0 test bed (auth, authz, audit). ✅ gocql fixtures for v3/v4/v5, negotiation, snappy, lz4 (v4 and v5) and bad credentials; all decode with `tools/cqldump.py`, v5 CRCs valid. ✅ Direct baseline (`bench/results/2026-12-03-direct.txt`). ✅ Upstream issue drafted (`docs/upstream-issue-draft.md`, not posted). ⏳ Python and Java driver fixtures. ⏳ 4.1 run. ⛔ Envoy build env: only 12 GB of disk free. | |
+| **P1: spikes** | (a) generic_proxy questions (§3); (b) a **driver compatibility matrix for mirrored mode**: peers_v2 port support and contact-point reconciliation in gocql, Java 4.x, Python and Node | Architecture decision; list of supported drivers per mode |
+| **P2: codec** | §4.1 for v4 with a header-only fast path, plus fuzzers | Every fixture round-trips; fuzzer clean |
+| **P3: mirrored proxy MVP** | Contact port and per-node ports; bound passthrough; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |
+| **P4: authz v1** | Analyzer (parsed at PREPARE); keyspace/table/operation constraints; `Unauthorized` on the stream | Policy matrix; budget still met |
+| **P5: authz v2** | Schema cache (passive, active optional); partition-key extraction; `require_partition_key`; §5.3 pitfalls | Partition-key matrix; budget still met |
+| **P6: collapsed mode** | Single-node façade for legacy clients | Works for drivers without peers_v2 |
+| **P7: breadth** | LZ4 (earlier if §6.1 needs it), v5 framing, ext_authz, tracing, per-table stats, Scylla | As needed |
+| **Deferred** | mTLS identity delegation (§4.7) | Needs the trust-domain CA decision |
+
+First upstream PR target: **P2 + P3**.
+
+---
+
+## 8. Testing
+- Codec: fixtures fed one byte at a time, as whole frames and as many frames per
+  buffer; edge cases; fuzzing.
+- Analyzer: a table-driven CQL corpus (from Cassandra's CQL tests).
+- Authz: a policy matrix over principals, operations, key shapes and request types.
+- **Identity preservation:** audit-log role and permission checks through Envoy
+  must match a direct connection, for each authenticator in use.
+- **Driver behavior parity (mirrored mode):** token-aware routing hit rate, a
+  host-down response to a node kill, speculative execution, retry-next-host,
+  schema agreement after DDL, node add and remove through EDS, paging, LWT,
+  counters, batches. Compare direct vs. proxied.
+- **Performance:** a cassandra-stress / NoSQLBench workload direct vs. proxied,
+  with the §6.1 metrics gated in CI.
+
+---
+
+## 9. Open questions
+1. Is the §6.1 latency budget acceptable, or do you have tighter targets?
+2. Can the VIP expose a range of ports (one per node) through your L4 load
+   balancer or k8s Service? Mirrored mode depends on it.
+3. Which drivers and versions are in production? This decides whether collapsed
+   mode (P6) is needed at all.
+4. Partition-key policy values: static lists, or derived from identity (for
+   example tenant from the SPIFFE path or role name)?
+5. Target servers: Cassandra 5.x only, or 4.x / Scylla as well?
+6. (Deferred, §4.7) Would the SPIFFE trust-domain operator issue Envoy a
+   name-constrained intermediate CA?

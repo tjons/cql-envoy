@@ -1,0 +1,87 @@
+# CQL test bed: 3-node Cassandra cluster (one DC, three racks) with
+# PasswordAuthenticator, CassandraAuthorizer and audit logging (FileAuditLogger).
+#
+#   docker compose -f testbed/docker-compose.yml up -d --wait
+#
+# Nodes get fixed IPs on bridge "cqltb0" so captures and fixtures are reproducible,
+# and the host can reach them directly (native Linux docker).
+#
+# Override the image to test other versions, e.g. CASSANDRA_IMAGE=cassandra:4.1
+
+name: cqltb
+
+x-cassandra: &cassandra
+  image: ${CASSANDRA_IMAGE:-cassandra:5.0}
+  entrypoint: ["/testbed/entrypoint.sh"]
+  command: ["cassandra", "-f"]
+  volumes:
+    - ./cassandra/entrypoint.sh:/testbed/entrypoint.sh:ro
+  healthcheck:
+    test: ["CMD-SHELL", "cqlsh -u cassandra -p cassandra -e 'SELECT release_version FROM system.local' >/dev/null 2>&1"]
+    interval: 10s
+    timeout: 20s
+    retries: 30
+    start_period: 60s
+  restart: "no"
+
+x-cassandra-env: &cassandra-env
+  CASSANDRA_CLUSTER_NAME: cqltb
+  CASSANDRA_SEEDS: 172.30.42.11
+  CASSANDRA_ENDPOINT_SNITCH: GossipingPropertyFileSnitch
+  CASSANDRA_DC: dc1
+  # Small heaps: this is a functional and relative-benchmark bed, not a perf rig.
+  MAX_HEAP_SIZE: ${CASSANDRA_HEAP:-768M}
+  HEAP_NEWSIZE: 128M
+
+services:
+  cassandra1:
+    <<: *cassandra
+    hostname: cassandra1
+    environment:
+      <<: *cassandra-env
+      CASSANDRA_RACK: rack1
+    networks:
+      cqltb: { ipv4_address: 172.30.42.11 }
+
+  cassandra2:
+    <<: *cassandra
+    hostname: cassandra2
+    environment:
+      <<: *cassandra-env
+      CASSANDRA_RACK: rack2
+    networks:
+      cqltb: { ipv4_address: 172.30.42.12 }
+    depends_on:
+      cassandra1: { condition: service_healthy }
+
+  cassandra3:
+    <<: *cassandra
+    hostname: cassandra3
+    environment:
+      <<: *cassandra-env
+      CASSANDRA_RACK: rack3
+    networks:
+      cqltb: { ipv4_address: 172.30.42.13 }
+    depends_on:
+      cassandra2: { condition: service_healthy }
+
+  # One-shot: replicate system_auth, create test roles and the test keyspace.
+  init:
+    image: ${CASSANDRA_IMAGE:-cassandra:5.0}
+    entrypoint: ["cqlsh", "172.30.42.11", "-u", "cassandra", "-p", "cassandra", "-f", "/init/init.cql"]
+    volumes:
+      - ./init:/init:ro
+    networks: [cqltb]
+    depends_on:
+      cassandra3: { condition: service_healthy }
+    restart: "no"
+
+networks:
+  cqltb:
+    name: cqltb
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: cqltb0
+    ipam:
+      config:
+        - subnet: 172.30.42.0/24

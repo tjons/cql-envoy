@@ -1,0 +1,330 @@
+// Command gocql-workload drives a CQL cluster through a fixed sequence of
+// operations to produce protocol fixtures and functional checks for the
+// Envoy CQL proxy. It covers every request shape the proxy must understand:
+// handshake/auth, DDL + schema agreement, PREPARE/EXECUTE, unprepared QUERY,
+// batches (logged, unlogged, counter, oversized -> warning), paging, LWT,
+// counters, IN, ALLOW FILTERING, token ranges, SAI, INSERT JSON, tracing and
+// the main error classes (syntax, invalid, unauthorized, bad credentials).
+//
+// Steps that are expected to fail log their error and continue; any
+// unexpected failure exits non-zero.
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"strings"
+	"time"
+
+	gocql "github.com/apache/cassandra-gocql-driver/v2"
+	"github.com/apache/cassandra-gocql-driver/v2/lz4"
+	"github.com/apache/cassandra-gocql-driver/v2/snappy"
+)
+
+var (
+	hosts    = flag.String("hosts", "172.30.42.11", "comma-separated contact points")
+	proto    = flag.Int("proto", 4, "native protocol version (0 = negotiate)")
+	compress = flag.String("compress", "none", "none | snappy | lz4")
+	user     = flag.String("user", "app_rw", "read-write role")
+	pass     = flag.String("pass", "app_rw_pw", "read-write role password")
+	roUser   = flag.String("ro-user", "app_ro", "read-only role (for the unauthorized step)")
+	roPass   = flag.String("ro-pass", "app_ro_pw", "read-only role password")
+	scenario = flag.String("scenario", "full", "full | badcreds | handshake")
+	verbose  = flag.Bool("v", false, "print query traces")
+)
+
+// Fixed IDs keep fixtures as reproducible as the protocol allows.
+var (
+	orderA = mustUUID("11111111-1111-1111-1111-111111111111")
+	orderB = mustUUID("22222222-2222-2222-2222-222222222222")
+	userID = mustUUID("33333333-3333-3333-3333-333333333333")
+)
+
+func mustUUID(s string) gocql.UUID {
+	u, err := gocql.ParseUUID(s)
+	if err != nil {
+		panic(err)
+	}
+	return u
+}
+
+func newCluster(u, p string) *gocql.ClusterConfig {
+	c := gocql.NewCluster(strings.Split(*hosts, ",")...)
+	c.ProtoVersion = *proto
+	c.Keyspace = "testbed"
+	c.NumConns = 1
+	c.Timeout = 10 * time.Second
+	c.ConnectTimeout = 10 * time.Second
+	c.Consistency = gocql.LocalQuorum
+	c.PoolConfig.HostSelectionPolicy = gocql.TokenAwareHostPolicy(gocql.RoundRobinHostPolicy())
+	c.Authenticator = gocql.PasswordAuthenticator{Username: u, Password: p}
+	switch *compress {
+	case "none":
+	case "snappy":
+		c.Compressor = snappy.SnappyCompressor{}
+	case "lz4":
+		c.Compressor = lz4.LZ4Compressor{}
+	default:
+		log.Fatalf("unknown -compress %q", *compress)
+	}
+	return c
+}
+
+type runner struct {
+	s      *gocql.Session
+	failed bool
+}
+
+// must runs a step that is expected to succeed.
+func (r *runner) must(name string, f func() error) {
+	if err := f(); err != nil {
+		log.Printf("FAIL  %-28s %v", name, err)
+		r.failed = true
+		return
+	}
+	log.Printf("ok    %s", name)
+}
+
+// expectErr runs a step that is expected to fail (error-path fixtures).
+func (r *runner) expectErr(name string, f func() error) {
+	err := f()
+	if err == nil {
+		log.Printf("FAIL  %-28s expected an error, got none", name)
+		r.failed = true
+		return
+	}
+	log.Printf("ok    %-28s (expected error: %v)", name, err)
+}
+
+func main() {
+	flag.Parse()
+	log.SetFlags(0)
+
+	switch *scenario {
+	case "badcreds":
+		_, err := newCluster(*user, "definitely-wrong").CreateSession()
+		if err == nil {
+			log.Fatal("FAIL  bad credentials were accepted")
+		}
+		log.Printf("ok    bad credentials rejected: %v", err)
+		return
+	case "handshake":
+		s, err := newCluster(*user, *pass).CreateSession()
+		if err != nil {
+			log.Fatalf("FAIL  connect: %v", err)
+		}
+		s.Close()
+		log.Print("ok    handshake")
+		return
+	case "full":
+	default:
+		log.Fatalf("unknown -scenario %q", *scenario)
+	}
+
+	s, err := newCluster(*user, *pass).CreateSession()
+	if err != nil {
+		log.Fatalf("FAIL  connect: %v", err)
+	}
+	defer s.Close()
+	r := &runner{s: s}
+
+	r.schema()
+	r.writes()
+	r.reads()
+	r.batches()
+	r.lwtAndCounters()
+	r.tracing()
+	r.errorPaths()
+	r.unauthorized()
+
+	if r.failed {
+		os.Exit(1)
+	}
+	log.Print("workload complete")
+}
+
+func (r *runner) exec(stmt string, args ...interface{}) error {
+	return r.s.Query(stmt, args...).Exec()
+}
+
+func (r *runner) schema() {
+	for _, t := range []string{"line_items", "users", "page_views"} {
+		t := t
+		r.must("drop "+t, func() error { return r.exec("DROP TABLE IF EXISTS " + t) })
+	}
+	// Composite partition key: the shape partition-key authz must handle.
+	r.must("create line_items", func() error {
+		return r.exec(`CREATE TABLE line_items (
+			tenant_id text, order_id uuid, line int, sku text, qty int,
+			PRIMARY KEY ((tenant_id, order_id), line))`)
+	})
+	r.must("create users", func() error {
+		return r.exec(`CREATE TABLE users (id uuid PRIMARY KEY, name text, email text)`)
+	})
+	r.must("create users SAI index", func() error {
+		return r.exec(`CREATE INDEX users_email_idx ON users (email) USING 'sai'`)
+	})
+	r.must("create page_views", func() error {
+		return r.exec(`CREATE TABLE page_views (
+			tenant_id text, day date, hits counter, PRIMARY KEY (tenant_id, day))`)
+	})
+}
+
+func (r *runner) writes() {
+	r.must("insert prepared", func() error {
+		for i := 1; i <= 25; i++ {
+			if err := r.exec(`INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)`,
+				"acme", orderA, i, fmt.Sprintf("sku-%d", i), i%5); err != nil {
+				return err
+			}
+		}
+		return r.exec(`INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)`,
+			"globex", orderB, 1, "sku-g", 7)
+	})
+	r.must("insert json", func() error {
+		return r.exec(`INSERT INTO users JSON ?`,
+			fmt.Sprintf(`{"id": "%s", "name": "Ada", "email": "ada@example.com"}`, userID))
+	})
+	r.must("update prepared", func() error {
+		return r.exec(`UPDATE line_items SET qty = ? WHERE tenant_id = ? AND order_id = ? AND line = ?`,
+			42, "acme", orderA, 1)
+	})
+	r.must("delete prepared", func() error {
+		return r.exec(`DELETE FROM line_items WHERE tenant_id = ? AND order_id = ? AND line = ?`,
+			"acme", orderA, 25)
+	})
+}
+
+func (r *runner) reads() {
+	r.must("select paged (page size 5)", func() error {
+		iter := r.s.Query(`SELECT line, sku, qty FROM line_items WHERE tenant_id = ? AND order_id = ?`,
+			"acme", orderA).PageSize(5).Iter()
+		var line, qty int
+		var sku string
+		n := 0
+		for iter.Scan(&line, &sku, &qty) {
+			n++
+		}
+		if err := iter.Close(); err != nil {
+			return err
+		}
+		if n != 24 {
+			return fmt.Errorf("got %d rows, want 24", n)
+		}
+		return nil
+	})
+	r.must("select IN on partition key", func() error {
+		return r.s.Query(`SELECT * FROM line_items WHERE tenant_id = ? AND order_id IN (?, ?)`,
+			"acme", orderA, orderB).Iter().Close()
+	})
+	r.must("select ALLOW FILTERING scan", func() error {
+		return r.s.Query(`SELECT * FROM line_items WHERE qty > ? ALLOW FILTERING`, 3).Iter().Close()
+	})
+	r.must("select token range", func() error {
+		return r.s.Query(`SELECT * FROM line_items WHERE token(tenant_id, order_id) > ? LIMIT 5`,
+			int64(-9223372036854775807)).Iter().Close()
+	})
+	r.must("select via SAI index", func() error {
+		return r.s.Query(`SELECT * FROM users WHERE email = ?`, "ada@example.com").Iter().Close()
+	})
+	r.must("select json", func() error {
+		return r.s.Query(`SELECT JSON * FROM users WHERE id = ?`, userID).Iter().Close()
+	})
+}
+
+func (r *runner) batches() {
+	r.must("logged batch", func() error {
+		b := r.s.Batch(gocql.LoggedBatch)
+		b.Query(`INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)`, "acme", orderB, 1, "b-1", 1)
+		b.Query(`INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)`, "acme", orderB, 2, "b-2", 2)
+		b.Query(`UPDATE users SET name = ? WHERE id = ?`, "Ada L.", userID)
+		return b.Exec()
+	})
+	r.must("unlogged batch", func() error {
+		b := r.s.Batch(gocql.UnloggedBatch)
+		b.Query(`INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)`, "acme", orderB, 3, "b-3", 3)
+		b.Query(`INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES ('acme', 22222222-2222-2222-2222-222222222222, 4, 'b-4', 4)`)
+		return b.Exec()
+	})
+	// Above batch_size_warn_threshold (5 KiB) and spanning several partitions
+	// (Cassandra skips the size check for single-partition batches): the
+	// response carries the warning flag.
+	r.must("oversized batch (warning)", func() error {
+		b := r.s.Batch(gocql.UnloggedBatch)
+		pad := strings.Repeat("x", 400)
+		for i := 100; i < 120; i++ {
+			b.Query(`INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)`,
+				fmt.Sprintf("bulk-%d", i), orderA, i, pad, 0)
+		}
+		return b.Exec()
+	})
+}
+
+func (r *runner) lwtAndCounters() {
+	r.must("LWT insert (applied)", func() error {
+		applied, err := r.s.Query(`INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS`,
+			mustUUID("44444444-4444-4444-4444-444444444444"), "Grace", "grace@example.com").MapScanCAS(map[string]interface{}{})
+		if err == nil && !applied {
+			err = errors.New("expected applied=true")
+		}
+		return err
+	})
+	// Not applied: the response returns the existing row (the "LWT read leak").
+	r.must("LWT insert (not applied)", func() error {
+		applied, err := r.s.Query(`INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS`,
+			userID, "Mallory", "m@example.com").MapScanCAS(map[string]interface{}{})
+		if err == nil && applied {
+			err = errors.New("expected applied=false")
+		}
+		return err
+	})
+	r.must("counter update", func() error {
+		return r.exec(`UPDATE page_views SET hits = hits + 1 WHERE tenant_id = ? AND day = ?`, "acme", "2026-12-01")
+	})
+	r.must("counter batch", func() error {
+		b := r.s.Batch(gocql.CounterBatch)
+		b.Query(`UPDATE page_views SET hits = hits + 2 WHERE tenant_id = ? AND day = ?`, "acme", "2026-12-02")
+		b.Query(`UPDATE page_views SET hits = hits + 3 WHERE tenant_id = ? AND day = ?`, "globex", "2026-12-02")
+		return b.Exec()
+	})
+}
+
+func (r *runner) tracing() {
+	var w io.Writer = io.Discard
+	if *verbose {
+		w = os.Stderr
+	}
+	r.must("traced select", func() error {
+		return r.s.Query(`SELECT * FROM users WHERE id = ?`, userID).
+			Trace(gocql.NewTraceWriter(r.s, w)).Iter().Close()
+	})
+}
+
+func (r *runner) errorPaths() {
+	// Not a DML prefix, so gocql sends it as an unprepared QUERY -> SyntaxError.
+	r.expectErr("syntax error", func() error { return r.exec(`SELEC * FROM users`) })
+	r.expectErr("invalid (no such table)", func() error {
+		return r.s.Query(`SELECT * FROM no_such_table WHERE id = ?`, userID).Iter().Close()
+	})
+}
+
+func (r *runner) unauthorized() {
+	ro, err := newCluster(*roUser, *roPass).CreateSession()
+	if err != nil {
+		log.Printf("FAIL  connect as %s: %v", *roUser, err)
+		r.failed = true
+		return
+	}
+	defer ro.Close()
+	r.must("read as read-only role", func() error {
+		return ro.Query(`SELECT * FROM users WHERE id = ?`, userID).Iter().Close()
+	})
+	r.expectErr("write as read-only role", func() error {
+		return ro.Query(`INSERT INTO users (id, name) VALUES (?, ?)`,
+			mustUUID("55555555-5555-5555-5555-555555555555"), "Eve").Exec()
+	})
+}

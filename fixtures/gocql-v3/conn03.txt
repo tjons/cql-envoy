@@ -1,0 +1,146 @@
+# request bytes=5323 frames=72
+> v3 s=     1 OPTIONS        f=-   len=      0
+> v3 s=    64 STARTUP        f=-   len=    101 CQL_VERSION=3.0.0 DRIVER_NAME=github.com/apache/cassandra-gocql-driver DRIVER_VERSION=v2.2.0
+> v3 s=   128 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v3 s=   192 QUERY          f=-   len=     20 cl=LOCAL_QUORUM q="USE "testbed""
+> v3 s=   256 PREPARE        f=-   len=     35 q="DROP TABLE IF EXISTS line_items"
+> v3 s=   320 QUERY          f=-   len=     50 cl=LOCAL_QUORUM q="DROP TABLE IF EXISTS line_items"
+> v3 s=   384 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=   448 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=   512 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=   576 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=   640 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=   704 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=   768 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=   832 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=   896 OPTIONS        f=-   len=      0
+> v3 s=   960 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  1024 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  1088 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  1152 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  1216 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  1280 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  1344 QUERY          f=-   len=    153 cl=LOCAL_QUORUM q="CREATE TABLE line_items ( tenant_id text, order_id uuid, line int, sku text, qty int, PRIMARY KEY ((tenant_..."
+> v3 s=  1408 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  1472 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  1536 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  1600 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  1664 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  1728 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  1792 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  1856 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  1920 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  1984 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  2048 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  2112 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  2176 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  2240 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  2304 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  2368 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  2432 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  2496 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  2560 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  2624 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  2688 OPTIONS        f=-   len=      0
+> v3 s=  2752 QUERY          f=-   len=    117 cl=LOCAL_QUORUM q="CREATE TABLE page_views ( tenant_id text, day date, hits counter, PRIMARY KEY (tenant_id, day))"
+> v3 s=  2816 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  2880 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  2944 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  3008 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  3072 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  3136 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  3200 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  3264 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  3328 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v3 s=  3392 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v3 s=  3456 PREPARE        f=-   len=     87 q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)"
+> v3 s=  3520 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=  3584 PREPARE        f=-   len=     73 q="SELECT * FROM line_items WHERE token(tenant_id, order_id) > ? LIMIT 5"
+> v3 s=  3648 EXECUTE        f=-   len=     47 id=2e7b837cd06b cl=LOCAL_QUORUM
+> v3 s=  3712 PREPARE        f=-   len=     41 q="SELECT JSON * FROM users WHERE id = ?"
+> v3 s=  3776 PREPARE        f=-   len=     42 q="UPDATE users SET name = ? WHERE id = ?"
+> v3 s=  3840 BATCH          f=-   len=    209 type=LOGGED n=3 [ppp] cl=LOCAL_QUORUM
+> v3 s=  3904 BATCH          f=-   len=    220 type=UNLOGGED n=2 [pq] cl=LOCAL_QUORUM
+> v3 s=  3968 PREPARE        f=-   len=     70 q="INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS"
+> v3 s=  4032 EXECUTE        f=-   len=     83 id=b007231d4140 cl=LOCAL_QUORUM
+> v3 s=  4096 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 1 WHERE tenant_id = ? AND day = ?"
+> v3 s=  4160 EXECUTE        f=-   len=     51 id=4cf71d3885d1 cl=LOCAL_QUORUM
+> v3 s=  4224 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 2 WHERE tenant_id = ? AND day = ?"
+> v3 s=  4288 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 3 WHERE tenant_id = ? AND day = ?"
+> v3 s=  4352 BATCH          f=-   len=     90 type=COUNTER n=2 [pp] cl=LOCAL_QUORUM
+> v3 s=  4416 PREPARE        f=T   len=     36 q="SELECT * FROM users WHERE id = ?"
+> v3 s=  4480 EXECUTE        f=T   len=     55 id=1f449168b16a cl=LOCAL_QUORUM
+> v3 s=  4544 QUERY          f=-   len=     37 cl=LOCAL_QUORUM q="SELEC * FROM users"
+# response bytes=30148 frames=72
+< v3 s=     1 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v3 s=    64 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v3 s=   128 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v3 s=   192 RESULT         f=-   len=     13 Set_keyspace testbed
+< v3 s=   256 RESULT         f=-   len=     38 Prepared id=9d9699e8ef6b
+< v3 s=   320 RESULT         f=-   len=     41 Schema_change DROPPED TABLE testbed
+< v3 s=   384 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=   448 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=   512 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=   576 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=   640 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=   704 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=   768 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=   832 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=   896 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v3 s=   960 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  1024 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  1088 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  1152 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  1216 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  1280 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  1344 RESULT         f=-   len=     41 Schema_change CREATED TABLE testbed
+< v3 s=  1408 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  1472 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  1536 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  1600 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  1664 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  1728 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  1792 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  1856 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  1920 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  1984 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  2048 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  2112 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  2176 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  2240 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  2304 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  2368 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  2432 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  2496 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  2560 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  2624 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  2688 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v3 s=  2752 RESULT         f=-   len=     41 Schema_change CREATED TABLE testbed
+< v3 s=  2816 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  2880 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  2944 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  3008 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  3072 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  3136 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  3200 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  3264 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  3328 RESULT         f=-   len=   1177 Rows cols=12
+< v3 s=  3392 RESULT         f=-   len=     69 Rows cols=1
+< v3 s=  3456 RESULT         f=-   len=    106 Prepared id=c3c18a4c8adb
+< v3 s=  3520 RESULT         f=-   len=      4 Void
+< v3 s=  3584 RESULT         f=-   len=    150 Prepared id=2e7b837cd06b
+< v3 s=  3648 RESULT         f=-   len=    283 Rows cols=5
+< v3 s=  3712 RESULT         f=-   len=     86 Prepared id=dbb43a11d7f8
+< v3 s=  3776 RESULT         f=-   len=     68 Prepared id=01888851a14c
+< v3 s=  3840 RESULT         f=-   len=      4 Void
+< v3 s=  3904 RESULT         f=-   len=      4 Void
+< v3 s=  3968 RESULT         f=-   len=     77 Prepared id=b007231d4140
+< v3 s=  4032 RESULT         f=-   len=    122 Rows cols=4
+< v3 s=  4096 RESULT         f=-   len=    127 Prepared id=4cf71d3885d1
+< v3 s=  4160 RESULT         f=-   len=      4 Void
+< v3 s=  4224 RESULT         f=-   len=    127 Prepared id=b87baa0f5129
+< v3 s=  4288 RESULT         f=-   len=    127 Prepared id=74a1ac46fb81
+< v3 s=  4352 RESULT         f=-   len=      4 Void
+< v3 s=  4416 RESULT         f=T   len=    115 Prepared id=1f449168b16a trace=0c8195c0ef2a11f18127e9b92f985568
+< v3 s=  4480 RESULT         f=T   len=     81 Rows cols=3 trace=0c84a300ef2a11f18127e9b92f985568
+< v3 s=  4544 ERROR          f=-   len=     66 code=0x2000(Syntax_error) msg="line 1:0 no viable alternative at input 'SELEC' ([SELEC]...)"

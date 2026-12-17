@@ -1,0 +1,114 @@
+# request bytes=4897 frames=54
+# note: switched to v5 segment framing after STARTUP (offset 119)
+# note: 52 segments (0 compressed), all CRCs valid
+> v5 s=     1 OPTIONS        f=-   len=      0
+> v5 s=    64 STARTUP        f=-   len=    101 CQL_VERSION=3.0.0 DRIVER_NAME=github.com/apache/cassandra-gocql-driver DRIVER_VERSION=v2.2.0
+> v5 s=   128 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v5 s=   192 QUERY          f=-   len=     23 cl=LOCAL_QUORUM q="USE "testbed""
+> v5 s=   256 PREPARE        f=-   len=     43 q="DROP TABLE IF EXISTS users"
+> v5 s=   320 QUERY          f=-   len=     48 cl=LOCAL_QUORUM q="DROP TABLE IF EXISTS users"
+> v5 s=   384 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=   448 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=   512 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=   576 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=   640 OPTIONS        f=-   len=      0
+> v5 s=   704 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=   768 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=   832 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=   896 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=   960 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=  1024 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  1088 PREPARE        f=-   len=     48 q="DROP TABLE IF EXISTS page_views"
+> v5 s=  1152 QUERY          f=-   len=     85 cl=LOCAL_QUORUM q="CREATE TABLE users (id uuid PRIMARY KEY, name text, email text)"
+> v5 s=  1216 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=  1280 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  1344 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=  1408 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  1472 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=  1536 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  1600 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=  1664 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  1728 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=  1792 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  1856 OPTIONS        f=-   len=      0
+> v5 s=  1920 PREPARE        f=-   len=    100 q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)"
+> v5 s=  1984 EXECUTE        f=-   len=    111 id=c3c18a4c8adb result_md=d41d8cd98f00 cl=LOCAL_QUORUM
+> v5 s=  2048 PREPARE        f=-   len=     41 q="INSERT INTO users JSON ?"
+> v5 s=  2112 EXECUTE        f=-   len=    149 id=0ba658976a4f result_md=d41d8cd98f00 cl=LOCAL_QUORUM
+> v5 s=  2176 PREPARE        f=-   len=     89 q="DELETE FROM line_items WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v5 s=  2240 PREPARE        f=-   len=     84 q="SELECT * FROM line_items WHERE tenant_id = ? AND order_id IN (?, ?)"
+> v5 s=  2304 EXECUTE        f=-   len=    104 id=81f4fe5b06d6 result_md=40d97205a159 cl=LOCAL_QUORUM
+> v5 s=  2368 PREPARE        f=-   len=     52 q="SELECT * FROM users WHERE email = ?"
+> v5 s=  2432 EXECUTE        f=-   len=     75 id=1458bf907e02 result_md=1447c8ec9002 cl=LOCAL_QUORUM
+> v5 s=  2496 PREPARE        f=-   len=     54 q="SELECT JSON * FROM users WHERE id = ?"
+> v5 s=  2560 EXECUTE        f=-   len=     76 id=dbb43a11d7f8 result_md=463b60e56892 cl=LOCAL_QUORUM
+> v5 s=  2624 PREPARE        f=-   len=     55 q="UPDATE users SET name = ? WHERE id = ?"
+> v5 s=  2688 BATCH          f=-   len=    221 type=LOGGED n=3 [ppp] cl=LOCAL_QUORUM
+> v5 s=  2752 BATCH          f=-   len=    232 type=UNLOGGED n=2 [pq] cl=LOCAL_QUORUM
+> v5 s=  2816 PREPARE        f=-   len=     83 q="INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS"
+> v5 s=  2880 EXECUTE        f=-   len=    104 id=b007231d4140 result_md=d41d8cd98f00 cl=LOCAL_QUORUM
+> v5 s=  2944 PREPARE        f=-   len=     86 q="UPDATE page_views SET hits = hits + 1 WHERE tenant_id = ? AND day = ?"
+> v5 s=  3008 EXECUTE        f=-   len=     72 id=4cf71d3885d1 result_md=d41d8cd98f00 cl=LOCAL_QUORUM
+> v5 s=  3072 PREPARE        f=-   len=     86 q="UPDATE page_views SET hits = hits + 2 WHERE tenant_id = ? AND day = ?"
+> v5 s=  3136 PREPARE        f=-   len=     86 q="UPDATE page_views SET hits = hits + 3 WHERE tenant_id = ? AND day = ?"
+> v5 s=  3200 BATCH          f=-   len=    102 type=COUNTER n=2 [pp] cl=LOCAL_QUORUM
+> v5 s=  3264 PREPARE        f=T   len=     49 q="SELECT * FROM users WHERE id = ?"
+> v5 s=  3328 EXECUTE        f=T   len=     76 id=1f449168b16a result_md=1447c8ec9002 cl=LOCAL_QUORUM
+> v5 s=  3392 PREPARE        f=-   len=     35 q="SELEC * FROM users"
+# response bytes=22718 frames=54
+# note: switched to v5 segment framing after AUTHENTICATE (offset 169)
+# note: 52 segments (0 compressed), all CRCs valid
+< v5 s=     1 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=    64 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=   128 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=   192 RESULT         f=-   len=     13 Set_keyspace testbed
+< v5 s=   256 RESULT         f=-   len=     60 Prepared id=4bb34744d57e
+< v5 s=   320 RESULT         f=-   len=     36 Schema_change DROPPED TABLE testbed
+< v5 s=   384 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=   448 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=   512 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=   576 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=   640 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=   704 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=   768 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=   832 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=   896 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=   960 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=  1024 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=  1088 RESULT         f=-   len=     60 Prepared id=ac1162e6f093
+< v5 s=  1152 RESULT         f=-   len=     36 Schema_change CREATED TABLE testbed
+< v5 s=  1216 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=  1280 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=  1344 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=  1408 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=  1472 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=  1536 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=  1600 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=  1664 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=  1728 RESULT         f=-   len=   1177 Rows cols=12
+< v5 s=  1792 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=  1856 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=  1920 RESULT         f=W   len=    592 Prepared id=c3c18a4c8adb warnings=1
+< v5 s=  1984 RESULT         f=-   len=      4 Void
+< v5 s=  2048 RESULT         f=W   len=    546 Prepared id=0ba658976a4f warnings=1
+< v5 s=  2112 RESULT         f=-   len=      4 Void
+< v5 s=  2176 RESULT         f=W   len=    578 Prepared id=ff013dc0a4d5 warnings=1
+< v5 s=  2240 RESULT         f=W   len=    650 Prepared id=81f4fe5b06d6 warnings=1
+< v5 s=  2304 RESULT         f=-   len=   1303 Rows cols=5
+< v5 s=  2368 RESULT         f=W   len=    584 Prepared id=1458bf907e02 warnings=1
+< v5 s=  2432 RESULT         f=-   len=     62 Rows cols=3
+< v5 s=  2496 RESULT         f=W   len=    570 Prepared id=dbb43a11d7f8 warnings=1
+< v5 s=  2560 RESULT         f=-   len=    109 Rows cols=1
+< v5 s=  2624 RESULT         f=W   len=    552 Prepared id=01888851a14c warnings=1
+< v5 s=  2688 RESULT         f=-   len=      4 Void
+< v5 s=  2752 RESULT         f=-   len=      4 Void
+< v5 s=  2816 RESULT         f=W   len=    561 Prepared id=b007231d4140 warnings=1
+< v5 s=  2880 RESULT         f=-   len=    122 Rows cols=4
+< v5 s=  2944 RESULT         f=W   len=    563 Prepared id=4cf71d3885d1 warnings=1
+< v5 s=  3008 RESULT         f=-   len=      4 Void
+< v5 s=  3072 RESULT         f=W   len=    563 Prepared id=b87baa0f5129 warnings=1
+< v5 s=  3136 RESULT         f=W   len=    563 Prepared id=74a1ac46fb81 warnings=1
+< v5 s=  3200 RESULT         f=-   len=      4 Void
+< v5 s=  3264 RESULT         f=TW  len=    599 Prepared id=1f449168b16a trace=19bb5b90ef2a11f18127e9b92f985568 warnings=1
+< v5 s=  3328 RESULT         f=T   len=     81 Rows cols=3 trace=19beb6f0ef2a11f18127e9b92f985568
+< v5 s=  3392 ERROR          f=-   len=     66 code=0x2000(Syntax_error) msg="line 1:0 no viable alternative at input 'SELEC' ([SELEC]...)"
