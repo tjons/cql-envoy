@@ -1,0 +1,202 @@
+#include <memory>
+#include <string>
+
+#include "envoy/registry/registry.h"
+
+#include "source/common/buffer/buffer_impl.h"
+
+#include "test/mocks/network/mocks.h"
+#include "test/mocks/server/factory_context.h"
+#include "test/test_common/utility.h"
+
+#include "contrib/cql_proxy/filters/network/source/config.h"
+#include "contrib/cql_proxy/filters/network/source/cql_filter.h"
+#include "contrib/cql_proxy/filters/network/test/cql_test_utils.h"
+#include "gmock/gmock.h"
+#include "gtest/gtest.h"
+
+using testing::_;
+using testing::NiceMock;
+using testing::StrictMock;
+
+namespace Envoy {
+namespace Extensions {
+namespace NetworkFilters {
+namespace CqlProxy {
+namespace {
+
+using ProtoConfig = envoy::extensions::filters::network::cql_proxy::v3alpha::CqlProxy;
+
+// Runs the factory and returns the filter it adds to a connection.
+std::shared_ptr<CqlFilter> createFilter(const std::string& yaml,
+                                        Server::Configuration::MockFactoryContext& context) {
+  ProtoConfig config;
+  TestUtility::loadFromYamlAndValidate(yaml, config);
+  CqlProxyConfigFactory factory;
+  auto result = factory.createFilterFactoryFromProto(config, context);
+  EXPECT_TRUE(result.ok()) << result.status();
+  if (!result.ok()) {
+    return nullptr;
+  }
+  StrictMock<Network::MockFilterManager> manager;
+  Network::FilterSharedPtr added;
+  EXPECT_CALL(manager, addFilter(_)).WillOnce([&](Network::FilterSharedPtr filter) {
+    added = std::move(filter);
+  });
+  (*result)(manager);
+  return std::dynamic_pointer_cast<CqlFilter>(added);
+}
+
+TEST(CqlProxyConfigTest, Name) {
+  CqlProxyConfigFactory factory;
+  EXPECT_EQ("envoy.filters.network.cql_proxy", factory.name());
+  EXPECT_NE(
+      nullptr,
+      Registry::FactoryRegistry<Server::Configuration::NamedNetworkFilterConfigFactory>::getFactory(
+          "envoy.filters.network.cql_proxy"));
+}
+
+TEST(CqlProxyConfigTest, NotTerminal) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  CqlProxyConfigFactory factory;
+  ProtoConfig config;
+  config.set_stat_prefix("test");
+  EXPECT_FALSE(factory.isTerminalFilterByProto(config, context.serverFactoryContext()));
+}
+
+TEST(CqlProxyConfigTest, MinimalConfig) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  std::shared_ptr<CqlFilter> filter = createFilter("stat_prefix: test", context);
+  ASSERT_NE(nullptr, filter);
+  // Nothing is owned by default: the filter only observes.
+  EXPECT_FALSE(filter->session().ownsRequests());
+  EXPECT_FALSE(filter->session().ownsResponses());
+  EXPECT_EQ(0, filter->stats().cx_total_.value());
+  // The stats live under cql.<stat_prefix>.
+  EXPECT_NE(nullptr, TestUtility::findCounter(context.store_, "cql.test.cx_total"));
+}
+
+TEST(CqlProxyConfigTest, MaxFrameSize) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  std::shared_ptr<CqlFilter> filter = createFilter(R"EOF(
+stat_prefix: test
+max_frame_size: 16
+)EOF",
+                                                   context);
+  ASSERT_NE(nullptr, filter);
+  NiceMock<Network::MockReadFilterCallbacks> read_callbacks;
+  NiceMock<Network::MockWriteFilterCallbacks> write_callbacks;
+  filter->initializeReadFilterCallbacks(read_callbacks);
+  filter->initializeWriteFilterCallbacks(write_callbacks);
+  EXPECT_CALL(read_callbacks.connection_, close(Network::ConnectionCloseType::NoFlush));
+  // A QUERY header announcing more than 16 bytes of body.
+  Buffer::OwnedImpl data(legacyFrame(4, false, 1, 0x07, queryBody(4, "SELECT * FROM ks.table")));
+  EXPECT_EQ(Network::FilterStatus::StopIteration, filter->onData(data, false));
+  EXPECT_EQ(0, data.length());
+  EXPECT_EQ(1, filter->stats().decoder_error_request_.value());
+}
+
+TEST(CqlProxyConfigTest, ExperimentalSwitches) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  std::shared_ptr<CqlFilter> reject = createFilter(R"EOF(
+stat_prefix: reject
+experimental:
+  reject_query_substring: forbidden
+)EOF",
+                                                   context);
+  ASSERT_NE(nullptr, reject);
+  EXPECT_TRUE(reject->session().ownsRequests());
+  EXPECT_FALSE(reject->session().ownsResponses());
+
+  std::shared_ptr<CqlFilter> rebuild = createFilter(R"EOF(
+stat_prefix: rebuild
+experimental:
+  rebuild_requests: true
+  rebuild_responses: true
+)EOF",
+                                                    context);
+  ASSERT_NE(nullptr, rebuild);
+  EXPECT_TRUE(rebuild->session().ownsRequests());
+  EXPECT_TRUE(rebuild->session().ownsResponses());
+}
+
+TEST(CqlProxyConfigTest, InvalidConfigs) {
+  ProtoConfig config;
+  EXPECT_THROW(TestUtility::loadFromYamlAndValidate("{}", config), EnvoyException);
+  EXPECT_THROW(TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+max_frame_size: 0
+)EOF",
+                                                    config),
+               EnvoyException);
+  EXPECT_THROW(TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+max_frame_size: 268435457
+)EOF",
+                                                    config),
+               EnvoyException);
+}
+
+// The placeholders for features that do not exist yet are refused instead of ignored.
+TEST(CqlProxyConfigTest, UnimplementedFeaturesAreRejected) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  CqlProxyConfigFactory factory;
+  {
+    ProtoConfig config;
+    TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+topology:
+  mode: MIRRORED
+  vip_address: 192.0.2.10
+  contact_port: 9042
+  static_node_ports:
+    ports:
+      "5b6f3b1e-3a52-4a0e-9d4c-4b0a54f0d3a1": 19001
+)EOF",
+                                         config);
+    const auto result = factory.createFilterFactoryFromProto(config, context);
+    EXPECT_EQ(absl::StatusCode::kInvalidArgument, result.status().code());
+    EXPECT_THAT(result.status().message(), testing::HasSubstr("topology"));
+  }
+  {
+    ProtoConfig config;
+    TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+authorization:
+  default_action: ALLOW
+  policies:
+    orders-tenant-acme:
+      principals:
+      - cql_role: {exact: orders_svc}
+      - authenticated: {principal_name: {exact: "spiffe://prod/ns/orders/sa/orders"}}
+      constraints:
+      - keyspace: orders
+        table: line_items
+        operations: [SELECT, INSERT, UPDATE, DELETE]
+        partition_key:
+          tenant_id: {exact: acme}
+        require_partition_key: true
+)EOF",
+                                         config);
+    const auto result = factory.createFilterFactoryFromProto(config, context);
+    EXPECT_EQ(absl::StatusCode::kInvalidArgument, result.status().code());
+    EXPECT_THAT(result.status().message(), testing::HasSubstr("authorization"));
+  }
+  {
+    // Naming the default mode is not asking for anything.
+    ProtoConfig config;
+    TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+topology:
+  mode: PASSTHROUGH
+)EOF",
+                                         config);
+    EXPECT_TRUE(factory.createFilterFactoryFromProto(config, context).ok());
+  }
+}
+
+} // namespace
+} // namespace CqlProxy
+} // namespace NetworkFilters
+} // namespace Extensions
+} // namespace Envoy

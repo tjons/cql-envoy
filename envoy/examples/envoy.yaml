@@ -1,0 +1,170 @@
+# Envoy in front of the local test bed (testbed/docker-compose.yml): three Cassandra 5.0 nodes at
+# 172.30.42.11, .12 and .13, native protocol on port 9042.
+#
+#   <envoy-contrib binary> -c envoy/examples/envoy.yaml
+#
+# Layout (PLAN.md section 4.4, mirrored mode):
+#   0.0.0.0:9042    the contact port, balanced over all nodes
+#   0.0.0.0:19001   node 1 (172.30.42.11)
+#   0.0.0.0:19002   node 2 (172.30.42.12)
+#   0.0.0.0:19003   node 3 (172.30.42.13)
+# Every listener runs cql_proxy in front of tcp_proxy, so each client connection is bound to one
+# connection to one node and authenticates there as itself.
+#
+# What this does NOT do yet: the filter only observes. It does not rewrite system.local /
+# system.peers / system.peers_v2, so a driver that connects to :9042 still learns the nodes' real
+# addresses and opens its pools to 172.30.42.x:9042 directly, around Envoy. Only connections made
+# to these ports are seen (cqlsh, which uses a single connection, is the simplest client to try).
+#
+# Stats: http://127.0.0.1:9901/stats?filter=^cql\.
+admin:
+  address:
+    socket_address:
+      address: 127.0.0.1
+      port_value: 9901
+
+static_resources:
+  listeners:
+  # The contact port. Open problem (PLAN.md section 4.4): a driver keeps the contact address as
+  # the endpoint of whichever node its control connection reached, so a balanced contact port
+  # may send that node's pool to another node. Not solved here.
+  - name: cql_contact
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 9042
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.cql_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.cql_proxy.v3alpha.CqlProxy
+          stat_prefix: contact
+          # The default is 256 MiB, the limit of the protocol. Keep it in line with
+          # native_transport_max_frame_size of the cluster.
+          max_frame_size: 16777216
+      - name: envoy.filters.network.tcp_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          stat_prefix: cql_contact
+          cluster: cassandra_contact
+
+  # One port per node: a client that connects here always reaches 172.30.42.11.
+  - name: cql_node1
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 19001
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.cql_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.cql_proxy.v3alpha.CqlProxy
+          stat_prefix: node1
+          max_frame_size: 16777216
+      - name: envoy.filters.network.tcp_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          stat_prefix: cql_node1
+          cluster: cassandra_node1
+
+  # One port per node: a client that connects here always reaches 172.30.42.12.
+  - name: cql_node2
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 19002
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.cql_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.cql_proxy.v3alpha.CqlProxy
+          stat_prefix: node2
+          max_frame_size: 16777216
+      - name: envoy.filters.network.tcp_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          stat_prefix: cql_node2
+          cluster: cassandra_node2
+
+  # One port per node: a client that connects here always reaches 172.30.42.13.
+  - name: cql_node3
+    address:
+      socket_address:
+        address: 0.0.0.0
+        port_value: 19003
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.cql_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.cql_proxy.v3alpha.CqlProxy
+          stat_prefix: node3
+          max_frame_size: 16777216
+      - name: envoy.filters.network.tcp_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          stat_prefix: cql_node3
+          cluster: cassandra_node3
+
+  clusters:
+  - name: cassandra_contact
+    type: STATIC
+    connect_timeout: 5s
+    lb_policy: ROUND_ROBIN
+    load_assignment:
+      cluster_name: cassandra_contact
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: 172.30.42.11
+                port_value: 9042
+        - endpoint:
+            address:
+              socket_address:
+                address: 172.30.42.12
+                port_value: 9042
+        - endpoint:
+            address:
+              socket_address:
+                address: 172.30.42.13
+                port_value: 9042
+
+  - name: cassandra_node1
+    type: STATIC
+    connect_timeout: 5s
+    load_assignment:
+      cluster_name: cassandra_node1
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: 172.30.42.11
+                port_value: 9042
+
+  - name: cassandra_node2
+    type: STATIC
+    connect_timeout: 5s
+    load_assignment:
+      cluster_name: cassandra_node2
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: 172.30.42.12
+                port_value: 9042
+
+  - name: cassandra_node3
+    type: STATIC
+    connect_timeout: 5s
+    load_assignment:
+      cluster_name: cassandra_node3
+      endpoints:
+      - lb_endpoints:
+        - endpoint:
+            address:
+              socket_address:
+                address: 172.30.42.13
+                port_value: 9042

@@ -1,0 +1,190 @@
+syntax = "proto3";
+
+package envoy.extensions.filters.network.cql_proxy.v3alpha;
+
+import "envoy/type/matcher/v3/string.proto";
+
+import "google/protobuf/wrappers.proto";
+
+import "udpa/annotations/status.proto";
+import "validate/validate.proto";
+
+option java_package = "io.envoyproxy.envoy.extensions.filters.network.cql_proxy.v3alpha";
+option java_outer_classname = "CqlProxyProto";
+option java_multiple_files = true;
+option go_package = "github.com/envoyproxy/go-control-plane/contrib/envoy/extensions/filters/network/cql_proxy/v3alpha";
+option (udpa.annotations.file_status).work_in_progress = true;
+option (udpa.annotations.file_status).package_version_status = ACTIVE;
+
+// [#protodoc-title: CQL proxy]
+// CQL (Cassandra native protocol) proxy :ref:`configuration overview
+// <config_network_filters_cql_proxy>`.
+// [#extension: envoy.filters.network.cql_proxy]
+
+// The CQL proxy filter decodes the Cassandra native protocol (versions 3, 4 and 5) in both
+// directions. It is not a terminal filter: it must be followed by
+// :ref:`tcp_proxy <config_network_filters_tcp_proxy>`, which owns the upstream connection.
+// [#next-free-field: 6]
+message CqlProxy {
+  // The human readable prefix to use when emitting :ref:`statistics
+  // <config_network_filters_cql_proxy_stats>`.
+  string stat_prefix = 1 [(validate.rules).string = {min_len: 1}];
+
+  // The largest frame body, in bytes, accepted from either peer. A frame header that announces a
+  // larger body is a decoding error and the connection is closed. Defaults to 268435456 (256 MiB),
+  // the limit of the protocol itself.
+  google.protobuf.UInt32Value max_frame_size = 2 [(validate.rules).uint32 = {lte: 268435456 gt: 0}];
+
+  // [#not-implemented-hide:] Rewriting of the cluster topology that drivers discover. Setting
+  // this field is rejected until the feature is implemented.
+  Topology topology = 3;
+
+  // [#not-implemented-hide:] Per-request authorization, in addition to the permissions Cassandra
+  // itself enforces. Setting this field is rejected until the feature is implemented.
+  Authorization authorization = 4;
+
+  // [#not-implemented-hide:] Switches used while the filter is developed. They are not part of
+  // the API and will be removed.
+  Experimental experimental = 5;
+}
+
+// [#not-implemented-hide:] How the Cassandra cluster is presented to drivers.
+// [#next-free-field: 6]
+message Topology {
+  enum Mode {
+    // ``system.local``, ``system.peers``, ``system.peers_v2`` and topology events pass through
+    // unchanged.
+    PASSTHROUGH = 0;
+
+    // Every node is advertised as ``vip_address:<that node's port>``, with its real tokens, host
+    // id, data center and rack. Nodes without a port mapping are hidden.
+    MIRRORED = 1;
+
+    // A single node is advertised at ``vip_address:contact_port``.
+    COLLAPSED = 2;
+  }
+
+  // Ports of the nodes, listed in the configuration.
+  message StaticNodePorts {
+    // Maps the ``host_id`` of a node (a UUID in its canonical text form) to the port on the
+    // virtual IP address that reaches this node.
+    map<string, uint32> ports = 1;
+  }
+
+  // Ports of the nodes, taken from the metadata of the endpoints of the upstream cluster.
+  message EndpointMetadataNodePorts {
+    // The filter metadata namespace to read. Defaults to ``envoy.filters.network.cql_proxy``.
+    string metadata_namespace = 1;
+
+    // The key holding the ``host_id`` of the node. Defaults to ``host_id``.
+    string host_id_key = 2;
+
+    // The key holding the port on the virtual IP address that reaches the node. Defaults to
+    // ``node_port``.
+    string node_port_key = 3;
+  }
+
+  Mode mode = 1 [(validate.rules).enum = {defined_only: true}];
+
+  // The virtual IP address (IPv4 or IPv6, no host names) that clients use to reach every node.
+  string vip_address = 2;
+
+  // The port on the virtual IP address that clients configure as their contact point. It must not
+  // be the port of any node, unless it always reaches that node.
+  uint32 contact_port = 3 [(validate.rules).uint32 = {lte: 65535}];
+
+  // Where the port of each node comes from.
+  oneof node_port_source {
+    StaticNodePorts static_node_ports = 4;
+
+    EndpointMetadataNodePorts endpoint_metadata = 5;
+  }
+}
+
+// [#not-implemented-hide:] Constraints that requests have to satisfy.
+message Authorization {
+  enum Action {
+    // The request is forwarded.
+    ALLOW = 0;
+
+    // The request is answered with an ``Unauthorized`` error and is not forwarded. The connection
+    // stays open.
+    DENY = 1;
+  }
+
+  // What happens to a request of a principal that no policy matches.
+  Action default_action = 1 [(validate.rules).enum = {defined_only: true}];
+
+  // The policies, by name. The name is reported in statistics and access logs.
+  map<string, Policy> policies = 2;
+}
+
+// [#not-implemented-hide:] The constraints of a set of principals.
+message Policy {
+  // The principals this policy applies to. A connection matching any of them is subject to the
+  // constraints.
+  repeated Principal principals = 1 [(validate.rules).repeated = {min_items: 1}];
+
+  // What the principals may do.
+  repeated Constraint constraints = 2;
+}
+
+// [#not-implemented-hide:] Identifies a client connection.
+message Principal {
+  // The identity presented in the client certificate of the downstream connection.
+  message Authenticated {
+    // The name of the principal, for example a SPIFFE ID.
+    type.matcher.v3.StringMatcher principal_name = 1 [(validate.rules).message = {required: true}];
+  }
+
+  oneof identifier {
+    option (validate.required) = true;
+
+    // The Cassandra role the connection authenticated as. It is taken from the SASL PLAIN token
+    // and trusted only after the server answered ``AUTH_SUCCESS``.
+    type.matcher.v3.StringMatcher cql_role = 1;
+
+    Authenticated authenticated = 2;
+  }
+}
+
+// [#not-implemented-hide:] What a principal may do with one table.
+// [#next-free-field: 6]
+message Constraint {
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    SELECT = 1;
+    INSERT = 2;
+    UPDATE = 3;
+    DELETE = 4;
+  }
+
+  string keyspace = 1 [(validate.rules).string = {min_len: 1}];
+
+  string table = 2 [(validate.rules).string = {min_len: 1}];
+
+  // The operations that are allowed. Empty means all of them.
+  repeated Operation operations = 3
+      [(validate.rules).repeated = {items {enum {defined_only: true}}}];
+
+  // The values each partition key column may take, by column name.
+  map<string, type.matcher.v3.StringMatcher> partition_key = 4;
+
+  // Deny statements that do not restrict every partition key column to a set of values.
+  bool require_partition_key = 5;
+}
+
+// [#not-implemented-hide:] Development switches.
+message Experimental {
+  // If not empty, a ``QUERY`` whose statement text contains this string is not forwarded. The
+  // filter answers it with an ``Unauthorized`` error on the same stream and keeps the connection
+  // open. The filter then takes ownership of the request byte stream and writes it again frame by
+  // frame instead of passing the received buffers on.
+  string reject_query_substring = 1;
+
+  // Take ownership of the request byte stream even when nothing is rejected.
+  bool rebuild_requests = 2;
+
+  // Take ownership of the response byte stream and write it again frame by frame.
+  bool rebuild_responses = 3;
+}
