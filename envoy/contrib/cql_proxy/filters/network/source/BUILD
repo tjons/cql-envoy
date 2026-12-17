@@ -19,6 +19,7 @@ envoy_cc_library(
     srcs = ["cql_session.cc"],
     hdrs = ["cql_session.h"],
     deps = [
+        ":topology_config_lib",
         "//envoy/common:pure_lib",
         "//third_party/cql:cql_analyzer",
         "//third_party/cql:cql_codec",

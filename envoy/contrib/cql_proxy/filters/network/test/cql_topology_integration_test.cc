@@ -33,7 +33,6 @@ constexpr uint8_t OpEvent = 0x0C;
 const char AddressA[] = "192.0.2.11";
 const char AddressB[] = "192.0.2.12";
 // The node the fake upstream plays, a peer that is configured and one that is not.
-const char HostA[] = "11111111-1111-1111-1111-111111111111";
 const char HostB[] = "22222222-2222-2222-2222-222222222222";
 const char HostC[] = "33333333-3333-3333-3333-333333333333";
 
