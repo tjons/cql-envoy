@@ -7,12 +7,18 @@ follow the `inf` project (`../../inf`): `tofu` not `terraform`, the
 `opentofu/hcloud` provider, state in the same Object Storage bucket under its
 own key, sshd on port 39, a generated inventory, Fedora with `dnf5`.
 
-Nothing here has been applied yet. See "Untested" at the bottom.
+First applied 2026-12-17; see "First run" at the bottom for what happened.
 
 ## What you need
 
 - `tofu`, `ansible-playbook` (with the `ansible.posix` and `community.general`
   collections, which the full `ansible` package includes), `rsync`.
+  ansible-core must be new enough for the image's Python: Fedora 45 ships
+  Python 3.15, on which every module from ansible-core 2.21.3 crashes
+  (`module 'dataclasses' has no attribute '_is_type'`, seen as "Wait for SSH"
+  timing out). 2.22.1 works (verified 2026-12-17), e.g. from a venv:
+  `python3 -m venv ~/.venvs/ansible && ~/.venvs/ansible/bin/pip install ansible-core==2.22.1`,
+  then `PATH=~/.venvs/ansible/bin:$PATH ANSIBLE_COLLECTIONS_PATH=<dir holding ansible_collections> make configure`.
 - An env file exporting `TF_VAR_hcloud_token`, `AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY` and `AWS_DEFAULT_REGION`. The Makefile sources
   `../../inf/hetzner/tf-spectra/.env` by default; use
@@ -63,7 +69,7 @@ cd hetzner/tf-cql-build && tofu destroy                           # everything
 
 `build-dev` and `build-contrib` run `envoy-build dev|contrib` on the VM inside a
 tmux session, so a dropped SSH connection doesn't kill the build; run the
-target again to re-attach. Logs go to `/srv/envoy-build/logs/`.
+target again to re-attach. Logs go to `/srv/envoy-build/persist/logs/` on the cache volume.
 `./ci/do_ci.sh dev` builds the binary and then runs the whole test suite;
 `envoy-build run './ci/do_ci.sh dev.server'` builds the binary only, and
 `dev.contrib.server` is the `do_ci.sh` flavour of the contrib build.
@@ -180,28 +186,27 @@ run make with `ENV_FILE=` pointing at it. Do this while no server exists.
 After the reaper deletes the server, the tofu state still lists it. `make up`
 recreates it and `make down` clears it; either brings the state back in line.
 
-## Untested
+## First run (2026-12-17) and what is still untested
 
-Nothing was applied, so everything past `tofu validate` and
-`ansible-playbook --syntax-check` is unverified. Points most likely to need a
-fix on the first real run:
+One server was created, configured and built on, then deleted.
 
-- **Idle reaper.** Only its busy/idle decisions were exercised, locally with
-  `--dry-run`. The delete call, the volume surviving it, the load threshold
-  against an idle test bed and tofu's handling of the vanished server are
-  unverified. On the first VM, run `cql-idle-reaper --dry-run` as root and
-  watch one real idle deletion before trusting it.
-- **Capacity.** On 2026-12-16 Hetzner's public pages marked the server types
-  as "currently unavailable". `tofu apply` will say if `ccx63` can't be
-  created in `hel1`; try another location or type.
-- **Image.** `fedora-45`, the newest Fedora Hetzner offered on 2026-12-16
-  (inf's `fedora-43` is no longer offered). The package names the playbook
-  installs and the Docker CE repo for Fedora 45 were checked to exist, but the
-  playbook has not run on it.
-- **Docker CE repo key import** through `rpm_key`.
-- **Nested volume mount.** The cache is expected to appear in the container at
-  `/build/persist` through Docker's recursive bind mount.
-- **SELinux.** If the image enforces SELinux and the container can't write
-  `/build`, run builds with `MOUNT_ACCESS_MODE=:z` (Envoy's compose file
-  supports it).
-- **Build times** on any of these types are not measured.
+- **Server type:** only `ccx33` (8 vCPU) was accepted. `ccx63` and `ccx53`
+  failed with `dedicated core limit exceeded`; the project's limit is below 16
+  dedicated cores until Hetzner raises it. `terraform.tfvars` now pins `ccx33`.
+- **Playbook:** ran clean on `fedora-45` with ansible-core 2.22.1 (see "What
+  you need"); the system ansible-core 2.21.3 does not work against it.
+- **SELinux** is permissive on the image, so the build container could write
+  `/build`. The cache volume was visible in the container at `/build/persist`.
+- **Idle reaper:** installed and verified busy (`--dry-run`, timer, journal).
+  The server was later deleted and the volume survived, detached; the timing
+  fits the reaper, but its journal went with the server, so this is not proven.
+- **Build:** `envoy-build contrib` was healthy 44 minutes in (16,510 of 17,430
+  actions on 8 cores). Its result is unknown because the log was on the
+  server's disk. Logs now go to the cache volume.
+- **A stray apply:** an interrupted `tofu apply` left a server that was not in
+  state; it was adopted with `tofu import`. The S3 backend has no locking, so
+  never run two applies at once.
+
+Still untested: a confirmed successful build and working binary, the load
+threshold against an idle test bed, and `make up` after a reaper deletion
+(expected to recreate the server).

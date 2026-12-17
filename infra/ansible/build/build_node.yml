@@ -168,7 +168,7 @@
         - "{{ cache_mount }}"
         - "{{ cache_mount }}/bazel-disk-cache"
         - "{{ cache_mount }}/bazel-repository-cache"
-        - "{{ envoy_build_dir }}/logs"
+        - "{{ cache_mount }}/logs"   # on the volume, so logs outlive the server
 
     # ---- kernel settings for the Cassandra test bed ----
 
