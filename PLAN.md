@@ -301,8 +301,8 @@ Design choices that serve the budget:
 
 | Phase | Scope | Exit criteria |
 |---|---|---|
-| **P0: groundwork** | Upstream issue and sponsor; dev env (`ci/run_envoy_docker.sh` on arm64; on the Asahi 16K-page kernel try `--define tcmalloc=disabled` if Envoy crashes); docker-compose test bed (Cassandra 5.0 multi-node, PasswordAuthenticator, audit log on; plus 4.1); capture gocql, Python and Java driver pcaps; **baseline benchmarks for a direct connection** | Fixtures and baseline numbers committed |
-| | **Progress (2026-12-03):** ✅ 3-node 5.0 test bed (auth, authz, audit). ✅ gocql fixtures for v3/v4/v5, negotiation, snappy, lz4 (v4 and v5) and bad credentials; all decode with `tools/cqldump.py`, v5 CRCs valid. ✅ Direct baseline (`bench/results/2026-12-03-direct.txt`). ✅ Upstream issue drafted (`docs/upstream-issue-draft.md`, not posted). ⏳ Python and Java driver fixtures. ⏳ 4.1 run. ⛔ Envoy build env: only 12 GB of disk free. | |
+| **P0: groundwork** | Upstream issue and sponsor; dev env (`ci/run_envoy_docker.sh` on arm64; on the Asahi 16K-page kernel try `--define tcmalloc=disabled` if Envoy crashes); docker-compose test bed (Cassandra 5.0 multi-node, PasswordAuthenticator, audit log on); capture gocql, Python and Java driver pcaps; **baseline benchmarks for a direct connection** | Fixtures and baseline numbers committed |
+| | **Progress (2026-12-03):** ✅ 3-node 5.0 test bed (auth, authz, audit). ✅ gocql fixtures for v3/v4/v5, negotiation, snappy, lz4 (v4 and v5) and bad credentials; all decode with `tools/cqldump.py`, v5 CRCs valid. ✅ Direct baseline (`bench/results/2026-12-03-direct.txt`). ✅ Upstream issue drafted (`docs/upstream-issue-draft.md`, not posted). ⏳ Python and Java driver fixtures. ⛔ Envoy build env: only 12 GB of disk free. | |
 | **P1: spikes** | (a) generic_proxy questions (§3); (b) a **driver compatibility matrix for mirrored mode**: peers_v2 port support and contact-point reconciliation in gocql, Java 4.x, Python and Node | Architecture decision; list of supported drivers per mode |
 | **P2: codec** | §4.1 for v4 with a header-only fast path, plus fuzzers | Every fixture round-trips; fuzzer clean |
 | **P3: mirrored proxy MVP** | Contact port and per-node ports; bound passthrough; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |
@@ -340,6 +340,6 @@ First upstream PR target: **P2 + P3**.
    mode (P6) is needed at all.
 4. Partition-key policy values: static lists, or derived from identity (for
    example tenant from the SPIFFE path or role name)?
-5. Target servers: Cassandra 5.x only, or 4.x / Scylla as well?
+5. ~~Target servers~~ **Decided 2026-12-16: Cassandra 5.0 and later only.** No 4.x work.
 6. (Deferred, §4.7) Would the SPIFFE trust-domain operator issue Envoy a
    name-constrained intermediate CA?
