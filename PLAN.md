@@ -191,13 +191,22 @@ with `docs/gocql-single-ip-check/`. So for gocql, mirrored mode as described
 above does not preserve token awareness or failover. The Node driver has the
 same need for a different reason (it has no per-node port at all).
 
-**Option under consideration: address-per-node.** Advertise each node as its
-own VIP address on one shared port, instead of one address with a port per
-node. Every driver tested keys hosts by address, the legacy `system.peers`
-table can carry it, and gocql's event matching and the Node driver would both
-work. Cost: one routable address per Cassandra node on the proxy tier, which
-is a bigger ask of the network than a port range. The rewriter and filter
-would need a per-node address as well as a per-node port. **Not decided.**
+**Decided 2026-12-17: mirrored mode is address-per-node.** Each Cassandra node
+is advertised as **its own VIP address on one shared port** (for example
+10.0.0.11:9042, 10.0.0.12:9042, ...), plus one contact address that clients
+configure. This replaces "one VIP, one port per node" as the default and
+supersedes the port-per-node wording earlier in this section and in §4.5.
+- Every driver tested keys hosts by address, so gocql, Python, Java and Node
+  all keep their own host lists, pools and failover. The legacy `system.peers`
+  table can carry an address, so Node works without `peers_v2`.
+- Cost: the proxy tier needs one routable address per Cassandra node, and the
+  mapping host_id → address must be stable and identical on every Envoy
+  replica. Question 2 in §9 becomes "can the network provide these addresses".
+- The node map is host_id → (address, port). Port-per-node on one address
+  remains expressible with the same map, for Python- and Java-only fleets, but
+  it is not the default and gocql and Node must not be pointed at it.
+- The contact address must not equal any node's advertised address and port
+  unless it always routes to that node (Java drops such a peer).
 
 **Collapsed mode (optional): for clients without `peers_v2` or that can only reach
 one port**
@@ -453,8 +462,8 @@ fork of `envoyproxy/envoy` under `contrib/`.
 
 ## 9. Open questions
 1. Is the §6.1 latency budget acceptable, or do you have tighter targets?
-2. Can the VIP expose a range of ports (one per node) through your L4 load
-   balancer or k8s Service? Mirrored mode depends on it.
+2. Can the network give the proxy tier one routable address per Cassandra node
+   (plus the contact address)? Mirrored mode now depends on it (§4.4).
 3. Which drivers and versions are in production? This decides whether collapsed
    mode (P6) is needed at all.
 4. Partition-key policy values: static lists, or derived from identity (for
