@@ -1,0 +1,277 @@
+# Takes a fresh cql-envoy-build-1 to "ready to build Envoy and run the test bed".
+#
+# Idempotent; safe to re-run. Needs no vault. Connects as root on the port in
+# the generated inventory, like the inf playbooks, and creates one unprivileged
+# user that owns the checkouts and runs the builds.
+#
+# Disk layout:
+#   {{ envoy_build_dir }}            ENVOY_DOCKER_BUILD_DIR, on the server's local NVMe.
+#                                    Mounted at /build in the envoy-build container.
+#   {{ envoy_build_dir }}/persist    The cache volume. Bazel disk + repository cache.
+#                                    Survives `make down`; visible in the container
+#                                    as /build/persist because bind mounts are recursive.
+#   {{ envoy_src_dir }}              Envoy checkout (/source in the container).
+- name: Wait for the new server
+  hosts: build_nodes
+  remote_user: root
+  gather_facts: false
+  tasks:
+    # cloud-init moves sshd to the custom port a few seconds after first boot.
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 300
+
+- name: Provision Envoy build and test node
+  hosts: build_nodes
+  remote_user: root
+  vars:
+    build_user: build
+    # Upstream, read-only. Point this at a fork to work on the extension.
+    envoy_repo_url: https://github.com/envoyproxy/envoy.git
+    envoy_version: main
+    envoy_src_dir: /srv/envoy
+    envoy_build_dir: /srv/envoy-build
+    cache_mount: "{{ envoy_build_dir }}/persist"
+    # Paths as seen inside the envoy-build container (envoy_build_dir is /build).
+    bazel_disk_cache: /build/persist/bazel-disk-cache
+    bazel_repository_cache: /build/persist/bazel-repository-cache
+    cql_envoy_dir: "/home/{{ build_user }}/cql-envoy"
+    # workloads/gocql/go.mod needs >= 1.27.1 and Fedora's golang pins
+    # GOTOOLCHAIN=local, so install the upstream toolchain instead.
+    go_version: "1.27.5"
+    go_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
+    jdk_package: java-21-openjdk-devel
+  tasks:
+    # ---- packages ----
+
+    # Docker CE rather than Fedora's `docker` (which inf uses): Envoy's
+    # ci/run_envoy_docker.sh is a `docker compose run`, so the compose v2 plugin
+    # and buildx have to be there, and this repo ships them together.
+    - name: Trust the Docker package signing key
+      ansible.builtin.rpm_key:
+        key: https://download.docker.com/linux/fedora/gpg
+        state: present
+
+    - name: Add the Docker CE repository
+      ansible.builtin.get_url:
+        url: https://download.docker.com/linux/fedora/docker-ce.repo
+        dest: /etc/yum.repos.d/docker-ce.repo
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Install packages
+      ansible.builtin.dnf5:
+        name:
+          - docker-ce
+          - docker-ce-cli
+          - containerd.io
+          - docker-buildx-plugin
+          - docker-compose-plugin
+          - git
+          - make
+          - rsync
+          - tmux
+          - jq
+          - htop
+          - e2fsprogs
+          - acl                 # lets ansible become the unprivileged build user
+          - util-linux-script   # `script`, used by envoy-build for logging
+          # test bed, captures, fixtures
+          - wireshark-cli   # tshark
+          - python3
+          - python3-pip
+          - python3-packaging   # ansible's pip module hard-fails without it
+          - "{{ jdk_package }}"
+          - maven
+        state: present
+
+    - name: Enable docker
+      ansible.builtin.systemd_service:
+        name: docker.service
+        enabled: true
+        state: started
+
+    # ---- user ----
+
+    - name: Create the build user
+      ansible.builtin.user:
+        name: "{{ build_user }}"
+        shell: /bin/bash
+        groups: docker
+        append: true
+        create_home: true
+
+    - name: Create the build user's .ssh
+      ansible.builtin.file:
+        path: "/home/{{ build_user }}/.ssh"
+        state: directory
+        owner: "{{ build_user }}"
+        group: "{{ build_user }}"
+        mode: '0700'
+
+    # Same keys Hetzner installed for root, so `ssh build@host` just works.
+    - name: Authorize root's SSH keys for the build user
+      ansible.builtin.copy:
+        src: /root/.ssh/authorized_keys
+        dest: "/home/{{ build_user }}/.ssh/authorized_keys"
+        remote_src: true
+        owner: "{{ build_user }}"
+        group: "{{ build_user }}"
+        mode: '0600'
+
+    # ---- disks ----
+
+    - name: Create the Envoy build directory
+      ansible.builtin.file:
+        path: "{{ envoy_build_dir }}"
+        state: directory
+        owner: "{{ build_user }}"
+        group: "{{ build_user }}"
+        mode: '0755'
+
+    # Creates a filesystem only if the device has none: a volume that already
+    # holds a cache from an earlier server is left alone.
+    - name: Format the cache volume if it is blank
+      community.general.filesystem:
+        dev: "{{ cache_volume_device }}"
+        fstype: ext4
+        opts: -L cqlcache
+
+    # nofail: the server must still boot if the volume is ever detached.
+    - name: Mount the cache volume
+      ansible.posix.mount:
+        path: "{{ cache_mount }}"
+        src: "{{ cache_volume_device }}"
+        fstype: ext4
+        opts: defaults,noatime,discard,nofail
+        state: mounted
+
+    - name: Create cache directories on the volume
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: "{{ build_user }}"
+        group: "{{ build_user }}"
+        mode: '0755'
+      loop:
+        - "{{ cache_mount }}"
+        - "{{ cache_mount }}/bazel-disk-cache"
+        - "{{ cache_mount }}/bazel-repository-cache"
+        - "{{ envoy_build_dir }}/logs"
+
+    # ---- kernel settings for the Cassandra test bed ----
+
+    # Three Cassandra nodes on one host; this is Cassandra's recommended value.
+    - name: Raise vm.max_map_count
+      ansible.builtin.copy:
+        dest: /etc/sysctl.d/60-cql-envoy.conf
+        content: |
+          vm.max_map_count = 1048575
+        owner: root
+        group: root
+        mode: '0644'
+      register: sysctl_conf
+
+    - name: Apply sysctl settings
+      ansible.builtin.command: sysctl --system
+      when: sysctl_conf.changed
+      changed_when: true
+
+    # ---- Go ----
+
+    - name: Check the installed Go version
+      ansible.builtin.command: /usr/local/go/bin/go version
+      register: go_installed
+      changed_when: false
+      failed_when: false
+
+    - name: Download Go
+      ansible.builtin.get_url:
+        url: "https://dl.google.com/go/go{{ go_version }}.linux-{{ go_arch }}.tar.gz"
+        dest: "/var/tmp/go{{ go_version }}.linux-{{ go_arch }}.tar.gz"
+        checksum: "sha256:https://dl.google.com/go/go{{ go_version }}.linux-{{ go_arch }}.tar.gz.sha256"
+        mode: '0644'
+      when: ('go' ~ go_version ~ ' ') not in go_installed.stdout | default('')
+
+    - name: Remove the previous Go toolchain
+      ansible.builtin.file:
+        path: /usr/local/go
+        state: absent
+      when: ('go' ~ go_version ~ ' ') not in go_installed.stdout | default('')
+
+    - name: Unpack Go
+      ansible.builtin.unarchive:
+        src: "/var/tmp/go{{ go_version }}.linux-{{ go_arch }}.tar.gz"
+        dest: /usr/local
+        remote_src: true
+        creates: /usr/local/go/bin/go
+
+    # ---- environment and helper ----
+
+    - name: Install the login environment
+      ansible.builtin.template:
+        src: cql-envoy-env.sh.j2
+        dest: /etc/profile.d/cql-envoy.sh
+        owner: root
+        group: root
+        mode: '0644'
+
+    - name: Install the envoy-build helper
+      ansible.builtin.template:
+        src: envoy-build.sh.j2
+        dest: /usr/local/bin/envoy-build
+        owner: root
+        group: root
+        mode: '0755'
+
+    # ---- Envoy checkout ----
+
+    - name: Create the Envoy source directory
+      ansible.builtin.file:
+        path: "{{ envoy_src_dir }}"
+        state: directory
+        owner: "{{ build_user }}"
+        group: "{{ build_user }}"
+        mode: '0755'
+
+    # update: false -- a re-run must never move or reset a tree someone is
+    # working in. Change branches by hand on the box.
+    - name: Clone Envoy
+      ansible.builtin.git:
+        repo: "{{ envoy_repo_url }}"
+        dest: "{{ envoy_src_dir }}"
+        version: "{{ envoy_version }}"
+        update: false
+      become: true
+      become_user: "{{ build_user }}"
+
+    # Envoy's .bazelrc try-imports user.bazelrc and .gitignore ignores it, so
+    # this applies both to ci/do_ci.sh targets and to a bare `bazel build`.
+    - name: Point Bazel at the caches on the volume
+      ansible.builtin.blockinfile:
+        path: "{{ envoy_src_dir }}/user.bazelrc"
+        create: true
+        owner: "{{ build_user }}"
+        group: "{{ build_user }}"
+        mode: '0644'
+        marker: "# {mark} cql-envoy infra (ansible/build/build_node.yml)"
+        block: |
+          build --disk_cache={{ bazel_disk_cache }}
+          common --repository_cache={{ bazel_repository_cache }}
+
+    # ---- smoke checks ----
+
+    - name: Check the tools the builds and the test bed rely on
+      ansible.builtin.command: "{{ item }}"
+      changed_when: false
+      become: true
+      become_user: "{{ build_user }}"
+      loop:
+        - docker compose version
+        - docker version
+        - /usr/local/go/bin/go version
+        - tshark --version
+        - javac -version
+        - python3 --version
+        - git -C {{ envoy_src_dir }} rev-parse --short HEAD

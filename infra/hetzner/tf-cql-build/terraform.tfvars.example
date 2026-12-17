@@ -1,0 +1,11 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+
+# Name of an SSH key already uploaded to the Hetzner project -- the same one
+# inf/hetzner/tf-spectra/vm.tf passes in `ssh_keys`.
+ssh_key_names = ["<name of the key in the Hetzner console>"]
+
+# Optional overrides; defaults are in vars.tf, prices in ../../README.md.
+# server_type       = "ccx43"
+# location          = "ash"
+# cache_volume_size = 100
+# ssh_allowed_cidrs = ["203.0.113.7/32"]
