@@ -30,9 +30,10 @@ make fuzz-run FUZZ_SECONDS=300
 | `src/cql_analyzer/analysis.h`, `parser.cc`, `describe.cc` | `analyze()`, the result types, one-line rendering |
 | `src/cql_analyzer/values.{h,cc}` | Canonical typed values: bound bytes, literals, policy text |
 | `src/cql_analyzer/partition_key.{h,cc}` | "Is the partition key fully restricted, and to what" |
+| `src/cql_analyzer/json.{h,cc}` | The document of `INSERT ... JSON`: parser, Cassandra's member-name rules, JSON value to CQL literal |
 | `src/cql_analyzer/cache.{h,cc}` | Statement LRU and prepared-statement map |
 | `test/` | Table-driven corpus, value tests, cache tests, fixture corpus and cross-checks |
-| `fuzz/` | libFuzzer harness, seeds, dictionary |
+| `fuzz/` | libFuzzer harness (statements, typed values, JSON documents), seeds, dictionary |
 
 ## API
 
@@ -69,9 +70,13 @@ KeyValues v2 = evaluatePartitionKey(ps->key, BoundValues{execute.params.values, 
   of a batch sent as one string). It indexes the bound values and the PREPARED bind specs.
 - `restrictPartitionKey()` says "restricted" only if every key column has nothing but
   `=` / `IN` over literals and markers. A column restricted more than once yields the union
-  of all values mentioned. `INSERT ... JSON` is never restricted (the key is in the document).
+  of all values mentioned. For `INSERT ... JSON` the key is read from the document; see
+  [INSERT ... JSON](#insert--json).
 - `evaluatePartitionKey()` fails on a missing, null or unset bound value, on a value of the
   wrong length for the type, and on a literal Cassandra would not assign to the type.
+- Code that reads `KeyComponent::operands` itself, instead of calling
+  `evaluatePartitionKey()`, must check `KeyRestriction::json_document` first: for
+  `INSERT ... JSON ?` the operand of every component is the marker of the whole document.
 
 ### Fail-closed contract
 
@@ -97,6 +102,9 @@ KeyValues v2 = evaluatePartitionKey(ps->key, BoundValues{execute.params.values, 
 | `Limits::max_batch_statements` | 10000 |
 | bind markers per statement | 65535 (Cassandra's own limit) |
 | digits in a `varint` literal used as a key value | 1024 |
+| `JsonLimits::max_document_bytes` (`INSERT ... JSON` document, literal or bound) | 1 MiB |
+| `JsonLimits::max_depth` (arrays and objects inside the document; at most 256) | 32 |
+| `JsonLimits::max_members` (columns in the document) | 4096 |
 | `StatementCache` | 4096 entries, 8 MiB, statements over 16 KiB not cached |
 | `PreparedCache` | 16384 entries, 32 MiB |
 
@@ -125,7 +133,7 @@ Deliberately refused although Cassandra accepts them:
 A `--` or `//` comment that runs to the end of the text without a newline is refused, as in
 Cassandra's lexer rule.
 
-Not supported: `INSERT JSON` key extraction, key values written as function calls, casts or
+Not supported: key values written as function calls, casts or
 type hints (`tenant_id = (text)'acme'` is reported as an expression), syntax newer than 5.0
 (`BETWEEN`, `NOT IN`, `OR`).
 
@@ -148,6 +156,69 @@ values of one column have equal canonical forms.
 Refused: a timestamp literal without a zone (it means the server's zone), `'now'`, invalid
 calendar dates, host names. Not supported: float, double, decimal, counter, time, duration,
 collections, tuples, UDTs, custom types.
+
+## INSERT ... JSON
+
+```cpp
+// Literal document: nothing new for the caller. The result is the one the same row gives
+// when written as INSERT ... (columns) VALUES (literals).
+KeyRestriction r = restrictPartitionKey(analyze("INSERT INTO t JSON '{\"tenant_id\": \"acme\"}'").statement, pk);
+
+// Bound document (INSERT ... JSON ? / :doc): r.restricted and r.json_document are set, and
+// each component holds the document's marker. evaluatePartitionKey() reads the key out of
+// the bound text at EXECUTE / QUERY / BATCH time.
+KeyValues v = evaluatePartitionKey(r, BoundValues{values, names});
+
+// The same, given the document text directly.
+KeyValues v2 = evaluateJsonPartitionKey(document, pk);
+```
+
+The rules are Cassandra 5.0's (`cql3/Json.java` `parseJson`, `utils/JsonUtils.java`
+`handleCaseSensitivity`, and `fromJSONObject` of each type in `db/marshal/`):
+
+- **Member names.** A name that starts and ends with a double quote loses that pair and
+  keeps its case: `"\"MyCol\""` is column `MyCol`. Every other name is lower-cased: `"MyCol"`
+  is column `mycol`. The resulting name must equal the key column's name exactly.
+- **Duplicate names fail closed.** Cassandra does not reject them. Jackson keeps the last
+  of two equal names, and names that become equal after the rewriting overwrite each other
+  in an order that depends on which needed rewriting (`{"K": 1, "k": 2}` writes 1,
+  `{"k": 1, "K": 2}` writes 2; `{"\"K\"": 1, "K": 2}` writes 1 to `k`; worked out from the
+  source, not run against a server). None of this is reproduced: a document is refused when two members have the same name after removing
+  every surrounding pair of quotes and lower-casing. This also refuses the rare legitimate
+  document that writes two columns differing only in case.
+- **Non-ASCII names** are accepted only in the quoted form. Cassandra lower-cases with
+  Java's Unicode rules (`"p\u212A"`, with the Kelvin sign, is column `pk`), which are not
+  implemented here.
+- **`DEFAULT NULL` / `DEFAULT UNSET`** change nothing: they decide what a missing column
+  becomes, and a missing partition-key column is an error under both.
+- **Values** become the CQL literal with the same meaning, so they compare equal to the
+  same key written in a normal INSERT, bound, or given in the policy:
+
+  | Column type | JSON value taken |
+  |---|---|
+  | text, ascii | string |
+  | tinyint, smallint, int, bigint, varint | number without fraction or exponent, or a string of `-?[0-9]+` |
+  | boolean | `true` / `false`, or those words as a string in any case |
+  | uuid, timeuuid, inet, date | string |
+  | timestamp | string, or a number of milliseconds that does not fit an `int` (Cassandra takes only those: Jackson reads smaller numbers as `Integer`, which `TimestampType` rejects) |
+  | blob | string starting with `0x` |
+
+- **Not restricted** (so denied under `require_partition_key`): a key column that is
+  missing or `null`; an array, object, or number with fraction or exponent as a key; a JSON
+  type the column does not take (a number for text, a string that is not a number for
+  int); a document that is not strict RFC 8259 JSON holding exactly one object (trailing
+  text, comments, single quotes, leading zeros, raw control characters, lone surrogates,
+  invalid UTF-8); a document over a limit. Also refused although Cassandra accepts them: an
+  empty string for a non-text key (Cassandra: `false` for boolean, the legacy empty value
+  elsewhere) and integer strings with `+` or non-ASCII digits.
+- Strict JSON is narrower than what Jackson accepts in one known respect (Jackson ignores
+  text after the object). A document refused here but run by Cassandra is denied, never
+  misread.
+
+The fixtures contain `INSERT INTO users JSON ?` from the Python and gocql workloads; the
+`fixture_execute` test reads the key of every execution from the bound document and checks
+it is a key the same capture addresses with ordinary statements. `fixture_prepared` checks
+that the server names the marker `[json]`, types it as text, and sends no `pk_indexes`.
 
 ## pk_indexes
 

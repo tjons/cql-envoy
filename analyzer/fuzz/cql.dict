@@ -190,3 +190,11 @@
 "(int)"
 "map<"
 "frozen<"
+# JSON documents
+"\"\\\"\""
+"\\u0041"
+"\\u212a"
+"\\ud83d\\ude00"
+"{\"k\":"
+"null"
+"\x02"

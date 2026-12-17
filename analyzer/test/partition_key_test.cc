@@ -159,8 +159,9 @@ TEST(key_not_restricted) {
            "UPDATE t SET v = 1 WHERE c = 1 IF tenant_id = 'acme'",
            "INSERT INTO t (c, v) VALUES (1, 2)",
            "INSERT INTO t (tenant_id) VALUES (now())",
-           "INSERT INTO t JSON '{\"tenant_id\": \"acme\"}'",
-           "INSERT INTO t JSON ?",
+           "INSERT INTO t JSON '{\"v\": \"acme\"}'",
+           "INSERT INTO t JSON '[\"tenant_id\", \"acme\"]'",
+           "INSERT INTO t JSON :doc", // the bound values are not documents
            "TRUNCATE t",
            "DROP TABLE t",
        }) {

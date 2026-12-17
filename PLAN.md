@@ -181,6 +181,24 @@ and `REGISTER` behave exactly as they do with a direct connection.
   `peers_v2` (driver source, both drivers), so events must be rewritten to the
   same `VIP:<node port>` values.
 
+**gocql cannot use port-per-node on one IP (found 2026-12-17).** gocql v2.2.0's
+host-selection policies identify a host by connect IP alone, ignoring the port
+(`HostInfo.Equal`, `host_source.go:204`; `cowHostList.add`/`remove`,
+`policies.go:69-121`). With three nodes advertised as one IP on three ports,
+round-robin, DC-aware and (by reading) token-aware policies hold **one** host,
+and a single `HostDown` empties the list. Reproduced against the v2.2.0 module
+with `docs/gocql-single-ip-check/`. So for gocql, mirrored mode as described
+above does not preserve token awareness or failover. The Node driver has the
+same need for a different reason (it has no per-node port at all).
+
+**Option under consideration: address-per-node.** Advertise each node as its
+own VIP address on one shared port, instead of one address with a port per
+node. Every driver tested keys hosts by address, the legacy `system.peers`
+table can carry it, and gocql's event matching and the Node driver would both
+work. Cost: one routable address per Cassandra node on the proxy tier, which
+is a bigger ask of the network than a port range. The rewriter and filter
+would need a per-node address as well as a per-node port. **Not decided.**
+
 **Collapsed mode (optional): for clients without `peers_v2` or that can only reach
 one port**
 - Envoy presents a single node (VIP:9042, full token ring, empty peers). It
@@ -215,11 +233,15 @@ Implemented in `topology/` and tested against every fixture stream; see
   not in EDS, and for addresses not yet known: a driver then learns of a brand
   new node only at its next full refresh, unless EDS supplies the nodes' real
   addresses up front.
-- **gocql and events (tentative):** gocql matches `STATUS_CHANGE` by IP against
-  `peer`/`broadcast_address`, not by native address and port, so with rewritten
-  events it would ignore DOWN. The rewriter can keep original event addresses
-  per connection (chosen from STARTUP `DRIVER_NAME`). Read from gocql v2.0.0
-  source; confirm against v2.2.0 and test through the proxy.
+- **gocql and events (confirmed against v2.2.0 source, 2026-12-17):** gocql
+  matches `UP`/`DOWN` by IP only against `broadcast_address` (local row) or
+  `peer` (peers rows), never by native address and port; an unmatched `DOWN`
+  is ignored. `NEW_NODE`/`REMOVED_NODE`/`MOVED_NODE` only trigger a ring
+  refresh, so their address does not matter. gocql therefore needs original
+  event addresses (`EventAddressMode::KeepOriginal`). STARTUP `DRIVER_NAME` is
+  only a hint for choosing this: it is derived from Go build info, changes for
+  forks, and is client-controlled, so there must be a config override. gocql
+  has no periodic ring refresh. See §4.4 for the larger gocql problem.
 - **Legacy-only clients:** gocql and Java read `system.peers` routinely, so the
   signal for "cannot use mirrored mode" is a client that reads `peers` and never
   `peers_v2` (the Node driver). Those need collapsed mode, or a client-side
@@ -304,7 +326,7 @@ authorization:
 | QUERY with literals | Cached parse result plus schema-cache types |
 | QUERY with bound values | Positions from the parse, types from the schema cache |
 | BATCH | Every statement. Deny the whole batch if any is denied. |
-| `INSERT … JSON` | Parse the JSON for the key columns (not implemented; reported as unrestricted, so denied under `require_partition_key`) |
+| `INSERT … JSON` | Key columns are read from the JSON document, literal or bound, using Cassandra's name rules. Fails closed: a missing or null key, a possible duplicate member name, or anything that is not strict JSON counts as unrestricted. |
 
 **Never check only the `pk_indexes` positions (found 2026-12-17).** Cassandra
 reports one index per key column, the *last* marker for it. For

@@ -26,6 +26,18 @@ def main() -> int:
         for kind in range(7):
             for v in values:
                 blobs.append(bytes([1, vtype, kind]) + v)
+    # JSON documents of INSERT ... JSON (first byte 0x02).
+    docs = [rb'{}', rb'{"k": "acme", "v": 1}', rb'{"K": 42, "\"MyCol\"": true, "c": null}',
+            rb'{"k": "a\u0041\ud83d\ude00\n", "v": [1, 2.5e3, {"x": [null, false]}], "w": {}}',
+            rb'{"k": "acme", "K": "evil"}', rb'{"\"k\"": 1, "k": 2}', rb'{"\"\"k\"\"": 1, "\"K\"": 2}',
+            rb'{"p\u212a": 1}', rb'{"k": "12345678-9abc-def0-1234-56789abcdef0", "t": 1796119200000}',
+            rb'{"k": "0xcafe", "d": "2026-12-01", "i": "::ffff:10.0.0.1", "b": "TRUE", "n": "-42"}',
+            rb'{"k": -0, "x": -9223372036854775808, "y": 123456789012345678901234567890}',
+            b'{"k": "\xc3\xa9", "\\"gr\xc3\xb6\xc3\x9fe\\"": 1}', rb' { "k" : "x" } ', rb'{"": "", "\"\"": 1}',
+            rb'{"k": [[[[[[1]]]]]]}', rb'[{"k": 1}]', rb'{"k": 1} x', rb'{"k": 01}', rb'{"k": "\ud800"}']
+    for d in docs:
+        blobs.append(b"\x02" + d)
+        blobs.append(b"INSERT INTO t JSON '" + d.replace(b"'", b"''") + b"'")
     for b in blobs:
         with open(os.path.join(out, hashlib.sha1(b).hexdigest()[:16]), "wb") as f:
             f.write(b)

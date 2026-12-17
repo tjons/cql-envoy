@@ -8,6 +8,8 @@
 //                           marker is bound to, target table, and pk_indexes.
 //   fixture_execute         per EXECUTE / BATCH entry: the partition-key values found
 //                           through the analysis equal those found through pk_indexes.
+//                           INSERT ... JSON ?: the key read from the bound document is a
+//                           key the same capture addresses with ordinary statements.
 //
 // CQL_ANALYZER_DUMP=1 prints every distinct statement with its analysis.
 #include <algorithm>
@@ -387,6 +389,15 @@ TEST(fixture_prepared) {
           markers_checked++;
         }
       }
+      // The marker of INSERT ... JSON ? is a text value the server calls "[json]".
+      if (s.json_value && s.json_value->is_marker && s.json_value->marker_index < m.columns.size()) {
+        const ColumnSpec& spec = m.columns[s.json_value->marker_index];
+        CHECK_MSG(spec.name == (s.json_value->marker_name.empty() ? "[json]" : s.json_value->marker_name),
+                  what << ": the document's marker is '" << spec.name << "' on the server");
+        CHECK_MSG(valueTypeFromProtocol(spec.type) == ValueType::Text, what);
+        CHECK_MSG(m.pk_indexes.empty(), what << ": pk_indexes for a JSON insert");
+        markers_checked++;
+      }
       // Target table, when the server names one.
       if (!m.table.empty()) {
         CHECK_MSG(m.table == s.table, what << ": table " << m.table << " vs " << s.table);
@@ -475,10 +486,13 @@ TEST(fixture_execute) {
     return;
   }
   size_t executes = 0, unknown_id = 0, via_pk_indexes = 0, via_schema = 0, not_restricted = 0,
-         unprepared_queries = 0, unprepared_restricted = 0, batch_entries = 0, server_only = 0;
+         unprepared_queries = 0, unprepared_restricted = 0, batch_entries = 0, server_only = 0,
+         json_inserts = 0, json_matched = 0;
   std::map<std::string, std::set<std::string>> keys_seen; // table -> rendered key values
   for (const Fixture& fx : fixtures()) {
     const auto prepared = collectPrepared(fx);
+    // table -> keys written by INSERT ... JSON, and keys addressed by every other statement.
+    std::map<std::string, std::set<std::string>> json_keys, plain_keys;
 
     // One statement with its bound values, prepared or not.
     auto check = [&](const std::string& what, const Analysis& a, const Statement& s,
@@ -501,6 +515,13 @@ TEST(fixture_execute) {
         return;
       }
       const KeyRestriction r = restrictPartitionKey(s, schema->second);
+      const bool json_insert = s.kind == StatementKind::Insert && s.json;
+      if (json_insert) {
+        // The key is in the document: a literal one, or (all the drivers' workloads) bound.
+        json_inserts++;
+        CHECK_MSG(r.restricted, what << ": " << r.reason);
+        CHECK_MSG(r.json_document == s.json_value->is_marker, what);
+      }
       if (!r.restricted) {
         CHECK_MSG(!have_server, what << ": " << r.reason);
         not_restricted++;
@@ -525,6 +546,7 @@ TEST(fixture_execute) {
         rendered += ")";
       }
       keys_seen[s.table].insert(rendered);
+      (json_insert ? json_keys : plain_keys)[s.table].insert(rendered);
       (void)a;
     };
 
@@ -585,7 +607,20 @@ TEST(fixture_execute) {
         }
       }
     }
+    // The workloads insert a user as JSON and then read and change that user by id.
+    for (const auto& [table, keys] : json_keys) {
+      for (const std::string& key : keys) {
+        const bool known = plain_keys[table].count(key) != 0;
+        CHECK_MSG(known, fx.name << ": INSERT JSON into " << table << " writes key " << key
+                                 << ", which no other statement of the capture addresses");
+        json_matched += known ? 1 : 0;
+      }
+    }
   }
+  std::printf("  INSERT ... JSON: %zu executions, key read from the document every time; %zu distinct "
+              "keys per capture, all also addressed by ordinary statements\n",
+              json_inserts, json_matched);
+  CHECK(json_inserts > 0 && json_matched > 0);
   std::printf("  %zu EXECUTE frames, %zu BATCH entries, %zu unprepared DML QUERYs on testbed tables; "
               "%zu with an id not prepared in the capture\n",
               executes, batch_entries, unprepared_queries, unknown_id);

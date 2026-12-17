@@ -1,8 +1,10 @@
 // libFuzzer harness for the CQL statement analyzer and the typed value parsers.
 //
 // Input layout: if the first byte is 0x01 the input exercises the value parsers (byte 1:
-// column type, byte 2: literal kind, rest: the text / bound bytes). Any other input is a
-// statement, taken whole, so the corpus is plain CQL text.
+// column type, byte 2: literal kind, rest: the text / bound bytes). If it is 0x02 the rest is
+// the document of an INSERT ... JSON. Any other input is a statement, taken whole, so the
+// corpus is plain CQL text; the document of a literal INSERT ... JSON in it is checked like
+// a 0x02 input.
 //
 // Properties checked (abort on violation), besides the sanitizers and libFuzzer's timeout:
 //   1. Analysis is deterministic, and the cache returns the same result as a direct call.
@@ -16,6 +18,12 @@
 //   6. Partition-key resolution never succeeds on an unparseable statement, and everything
 //      it returns can be evaluated without faults.
 //   7. Values: a canonical value decoded again from its own bytes is itself.
+//   8. JSON documents: parsing is deterministic; an accepted document has no two members
+//      for one column, stays the same under trailing white space and tighter limits, and is
+//      refused with anything else appended or with one more member that can name an
+//      existing column. A key is only ever reported from an accepted document, for members
+//      that are present and not null, and it is the same whether the document is given
+//      alone, as a literal in the statement or as a bound value.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -115,6 +123,148 @@ void checkUnparseable(const Analysis& a, std::string_view text) {
   }
 }
 
+// A JSON string literal for `s` (which is valid UTF-8, having come out of the parser).
+std::string jsonString(std::string_view s) {
+  static const char digits[] = "0123456789abcdef";
+  std::string out = "\"";
+  for (char c : s) {
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (static_cast<uint8_t>(c) < 0x20) {
+      out += "\\u00";
+      out += digits[static_cast<uint8_t>(c) >> 4];
+      out += digits[static_cast<uint8_t>(c) & 0xF];
+    } else {
+      out += c;
+    }
+  }
+  return out + "\"";
+}
+
+bool sameKeys(const KeyValues& a, const KeyValues& b) {
+  return a.ok == b.ok && (!a.ok || a.columns == b.columns);
+}
+
+void fuzzJson(std::string_view text) {
+  const JsonDocument doc = parseJsonDocument(text);
+  const JsonDocument again = parseJsonDocument(text);
+  if (doc.ok != again.ok || doc.error != again.error || doc.members.size() != again.members.size()) {
+    die("JSON parsing is not deterministic", text);
+  }
+  if (!doc.ok && (doc.error.empty() || !doc.members.empty())) {
+    die("refused JSON document keeps members", text);
+  }
+  if (doc.ok && !doc.error.empty()) {
+    die("accepted JSON document with an error", text);
+  }
+  for (size_t i = 0; i < doc.members.size(); i++) {
+    const JsonMember& m = doc.members[i];
+    if (m.column != again.members[i].column || m.kind != again.members[i].kind || m.text != again.members[i].text) {
+      die("JSON parsing is not deterministic", text);
+    }
+    if (doc.find(m.column) != &m) {
+      die("two JSON members for one column", text);
+    }
+    if (!m.text.empty() && m.kind != JsonKind::String && m.kind != JsonKind::Integer) {
+      die("JSON member text of a value that has none", text);
+    }
+  }
+  const std::string s(text);
+  if (doc.ok) {
+    if (parseJsonDocument(s + " \n\t\r").members.size() != doc.members.size() ||
+        !parseJsonDocument(" " + s).ok) {
+      die("JSON result depends on surrounding white space", text);
+    }
+    if (parseJsonDocument(s + "x").ok || parseJsonDocument(s + "{}").ok || parseJsonDocument(s + ",").ok ||
+        parseJsonDocument(s + "}").ok) {
+      die("text after a JSON document accepted", text);
+    }
+    // One more member that can name an existing column, in four spellings.
+    const size_t open = s.find('{');
+    for (size_t i = 0; i < doc.members.size() && i < 4; i++) {
+      const std::string& column = doc.members[i].column;
+      std::string upper = column;
+      for (char& c : upper) {
+        c = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
+      }
+      for (const std::string& name : {jsonString(column), jsonString("\"" + column + "\""), jsonString(upper),
+                                      jsonString("\"\"" + column + "\"\"")}) {
+        const std::string twice = s.substr(0, open + 1) + name + ":null," + s.substr(open + 1);
+        // Each spelling folds to the name the existing member folds to.
+        if (parseJsonDocument(twice).ok) {
+          die("a second member for an existing column accepted", text);
+        }
+      }
+    }
+  }
+  JsonLimits tight;
+  tight.max_depth = 1;
+  tight.max_members = 2;
+  tight.max_document_bytes = 256;
+  const JsonDocument t = parseJsonDocument(text, tight);
+  if (t.ok && (!doc.ok || t.members.size() != doc.members.size())) {
+    die("tighter limits changed an accepted JSON document", text);
+  }
+
+  // Key columns: the first members of the document, and one that may be missing.
+  std::vector<KeyColumn> pk;
+  for (const JsonMember& m : doc.members) {
+    if (pk.size() < 3) {
+      pk.push_back({m.column, static_cast<ValueType>(1 + (m.column.size() + m.text.size() + pk.size()) % 14)});
+    }
+  }
+  if (text.size() % 4 == 0) {
+    pk.push_back({"k", ValueType::Text});
+  }
+  const KeyRestriction kr = restrictJsonPartitionKey(text, pk);
+  const KeyValues kv = evaluateJsonPartitionKey(text, pk);
+  if (kr.restricted && (!doc.ok || kr.components.size() != pk.size() || kr.json_document)) {
+    die("JSON key from a refused document", text);
+  }
+  if (kv.ok && (!kr.restricted || kv.columns.size() != pk.size())) {
+    die("JSON key values without a restricted key", text);
+  }
+  if (kv.ok) {
+    for (size_t i = 0; i < pk.size(); i++) {
+      const JsonMember* m = doc.find(pk[i].name);
+      if (m == nullptr || m->kind == JsonKind::Null || m->kind == JsonKind::Array || m->kind == JsonKind::Object ||
+          m->kind == JsonKind::Number || kv.columns[i].size() != 1) {
+        die("JSON key value from a member that cannot be one", text);
+      }
+      // What a text column holds is the member's string, byte for byte.
+      if (pk[i].type == ValueType::Text && (m->kind != JsonKind::String || kv.columns[i][0].bytes != m->text)) {
+        die("JSON text key differs from the member", text);
+      }
+    }
+  }
+  // The same document bound to a marker, and written into the statement.
+  const Analysis marker = analyze("INSERT INTO t JSON ?");
+  const std::vector<Value> values = {Value::of(asBytes(text))};
+  const KeyRestriction mr = restrictPartitionKey(marker.statement, pk);
+  if (!sameKeys(evaluatePartitionKey(mr, BoundValues{values, {}}), kv)) {
+    die("bound JSON document gives another key", text);
+  }
+  std::string cql = "INSERT INTO t JSON '";
+  for (char c : text) {
+    cql += c;
+    if (c == '\'') {
+      cql += c;
+    }
+  }
+  const Analysis literal = analyze(cql + "'");
+  if (literal.parseable) {
+    if (!literal.statement.json_value || literal.statement.json_value->text != text) {
+      die("JSON literal does not come back as written", text);
+    }
+    if (!sameKeys(evaluatePartitionKey(restrictPartitionKey(literal.statement, pk), BoundValues{}), kv)) {
+      die("literal JSON document gives another key", text);
+    }
+  } else if (kv.ok) {
+    die("unparseable statement around a JSON document that has a key", text);
+  }
+}
+
 void fuzzStatement(std::string_view text) {
   const Analysis a = analyze(text);
   const std::string d = describe(a);
@@ -163,6 +313,9 @@ void fuzzStatement(std::string_view text) {
       if (pk.size() < 3) {
         pk.push_back({r.column, static_cast<ValueType>(1 + (r.column.size() + pk.size()) % 14)});
       }
+    }
+    if (s.json_value && !s.json_value->is_marker && pk.empty()) {
+      pk.push_back({"k", ValueType::Text});
     }
     const KeyRestriction kr = restrictPartitionKey(s, pk);
     if (!a.parseable && kr.restricted) {
@@ -231,8 +384,17 @@ void fuzzValues(const uint8_t* data, size_t size) {
 extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   if (size > 0 && data[0] == 0x01) {
     fuzzValues(data, size);
+  } else if (size > 0 && data[0] == 0x02) {
+    fuzzJson(std::string_view(reinterpret_cast<const char*>(data + 1), size - 1));
   } else {
-    fuzzStatement(std::string_view(reinterpret_cast<const char*>(data), size));
+    const std::string_view text(reinterpret_cast<const char*>(data), size);
+    fuzzStatement(text);
+    const Analysis a = analyze(text);
+    for (const Statement& s : a) {
+      if (s.json_value && !s.json_value->is_marker) {
+        fuzzJson(s.json_value->text);
+      }
+    }
   }
   return 0;
 }

@@ -92,7 +92,28 @@ KeyRestriction restrictPartitionKey(const Statement& statement,
                         " does not address partitions by key");
   }
   if (statement.json && statement.kind == StatementKind::Insert) {
-    return unrestricted("INSERT JSON: the key is inside the JSON document");
+    if (!statement.json_value) {
+      return unrestricted("INSERT JSON without a document");
+    }
+    if (!statement.json_value->is_marker) {
+      if (statement.json_value->literal_kind != LiteralKind::String) {
+        return unrestricted("INSERT JSON: the document is not a string");
+      }
+      return restrictJsonPartitionKey(statement.json_value->text, partition_key);
+    }
+    // The document is bound later; evaluatePartitionKey() reads the key from it.
+    KeyRestriction out;
+    out.json_document = true;
+    for (const KeyColumn& key : partition_key) {
+      KeyComponent c;
+      c.column = key.name;
+      c.type = key.type;
+      c.operands.push_back(*statement.json_value);
+      c.json_document = true;
+      out.components.push_back(std::move(c));
+    }
+    out.restricted = true;
+    return out;
   }
   KeyRestriction out;
   for (const KeyColumn& key : partition_key) {
@@ -136,6 +157,48 @@ KeyRestriction restrictPartitionKey(const Statement& statement,
   return out;
 }
 
+KeyRestriction restrictJsonPartitionKey(std::string_view document,
+                                        std::span<const KeyColumn> partition_key,
+                                        const JsonLimits& limits) {
+  if (partition_key.empty()) {
+    return unrestricted("no partition-key columns given");
+  }
+  const JsonDocument doc = parseJsonDocument(document, limits);
+  if (!doc.ok) {
+    return unrestricted("INSERT JSON: " + doc.error);
+  }
+  KeyRestriction out;
+  for (const KeyColumn& key : partition_key) {
+    const JsonMember* member = doc.find(key.name);
+    if (member == nullptr) {
+      return unrestricted("INSERT JSON: partition-key column " + key.name + " is not in the document");
+    }
+    if (member->kind == JsonKind::Null) {
+      return unrestricted("INSERT JSON: partition-key column " + key.name + " is null");
+    }
+    if (key.type == ValueType::Unsupported) {
+      return unrestricted("partition-key column " + key.name + " has an unsupported type");
+    }
+    auto literal = jsonValueAsLiteral(key.type, *member);
+    if (!literal) {
+      return unrestricted("INSERT JSON: the " + std::string(jsonKindName(member->kind)) + " given for " +
+                          key.name + " is not taken as a " + valueTypeName(key.type));
+    }
+    KeyComponent c;
+    c.column = key.name;
+    c.type = key.type;
+    c.operands.push_back(std::move(*literal));
+    out.components.push_back(std::move(c));
+  }
+  out.restricted = true;
+  return out;
+}
+
+KeyValues evaluateJsonPartitionKey(std::string_view document, std::span<const KeyColumn> partition_key,
+                                   const JsonLimits& limits) {
+  return evaluatePartitionKey(restrictJsonPartitionKey(document, partition_key, limits), BoundValues{});
+}
+
 std::optional<std::vector<KeyColumn>> partitionKeyFromPrepared(const Statement& statement,
                                                                const PreparedMetadata& metadata) {
   if (metadata.pk_indexes.empty()) {
@@ -176,8 +239,34 @@ KeyValues evaluatePartitionKey(const KeyRestriction& restriction, const BoundVal
   if (!restriction.restricted) {
     return failed(restriction.reason.empty() ? "partition key is not restricted" : restriction.reason);
   }
+  if (restriction.json_document) {
+    // INSERT ... JSON ?: one marker, bound to the document as text.
+    std::vector<KeyColumn> key;
+    for (const KeyComponent& c : restriction.components) {
+      if (c.operands.size() != 1 || !c.operands[0].is_marker ||
+          !(c.operands[0] == restriction.components[0].operands[0])) {
+        return failed("malformed INSERT JSON restriction");
+      }
+      key.push_back({c.column, c.type});
+    }
+    if (key.empty()) {
+      return failed("no partition-key columns given");
+    }
+    std::string why;
+    const Value* value = lookup(restriction.components[0].operands[0], "[json]", false, bound, why);
+    if (value == nullptr) {
+      return failed(std::move(why));
+    }
+    if (!value->hasData()) {
+      return failed("bound JSON document is null or unset");
+    }
+    return evaluateJsonPartitionKey(asStringView(value->data), key);
+  }
   KeyValues out;
   for (const KeyComponent& c : restriction.components) {
+    if (c.json_document) {
+      return failed("malformed INSERT JSON restriction");
+    }
     if (c.type == ValueType::Unsupported) {
       return failed("partition-key column " + c.column + " has an unsupported type");
     }
