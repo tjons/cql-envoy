@@ -325,8 +325,15 @@ Rules that follow from the analyzer work (`analyzer/README.md`):
   against a stale key.
 - **Views and indexes** name a different table or key layout; the policy layer
   must map them to base tables or deny them.
-- **LWT by a write-only principal** returns the current row on a failed `IF`;
-  whether to allow it is a policy decision still to make (§9).
+- **LWT by a write-only principal is allowed (decided 2026-12-17, intentional).**
+  A principal that may write a partition may run conditional writes
+  (`IF NOT EXISTS`, `IF EXISTS`, `IF col = ...`) on it, even without read
+  access. A failed condition returns the current values of the row, so this is
+  a deliberate, limited read through a write permission: it is confined to
+  partitions the principal may already write, and to the row the statement
+  names. The partition-key constraint still applies in full. Policies that must
+  not leak any existing data to writers should not grant write access to those
+  partitions.
 
 ---
 
@@ -418,7 +425,7 @@ fork of `envoyproxy/envoy` under `contrib/`.
 4. Partition-key policy values: static lists, or derived from identity (for
    example tenant from the SPIFFE path or role name)?
 5. ~~Target servers~~ **Decided 2026-12-16: Cassandra 5.0 and later only.** No 4.x work.
-6. May a principal with write-only access run conditional (LWT) writes, given
-   that a failed `IF` returns the current row?
+6. ~~May a write-only principal run conditional (LWT) writes?~~ **Decided
+   2026-12-17: yes, intentionally** (§5.3).
 7. (Deferred, §4.7) Would the SPIFFE trust-domain operator issue Envoy a
    name-constrained intermediate CA?
