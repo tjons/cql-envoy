@@ -2,8 +2,10 @@ syntax = "proto3";
 
 package envoy.extensions.filters.network.cql_proxy.v3alpha;
 
+import "envoy/config/accesslog/v3/accesslog.proto";
 import "envoy/type/matcher/v3/string.proto";
 
+import "google/protobuf/duration.proto";
 import "google/protobuf/wrappers.proto";
 
 import "udpa/annotations/status.proto";
@@ -24,7 +26,7 @@ option (udpa.annotations.file_status).package_version_status = ACTIVE;
 // The CQL proxy filter decodes the Cassandra native protocol (versions 3, 4 and 5) in both
 // directions. It is not a terminal filter: it must be followed by
 // :ref:`tcp_proxy <config_network_filters_tcp_proxy>`, which owns the upstream connection.
-// [#next-free-field: 6]
+// [#next-free-field: 9]
 message CqlProxy {
   // The human readable prefix to use when emitting :ref:`statistics
   // <config_network_filters_cql_proxy_stats>`.
@@ -45,6 +47,43 @@ message CqlProxy {
   // [#not-implemented-hide:] Switches used while the filter is developed. They are not part of
   // the API and will be removed.
   Experimental experimental = 5;
+
+  // Access loggers that get one entry per CQL request, written when the response has passed
+  // completely (or the request ended without one), and one entry per ``EVENT`` frame. Any access
+  // logger can be used. Besides the usual format commands, which describe the connection here
+  // (addresses, upstream host, TLS peer; ``%START_TIME%`` and ``%DURATION%`` are the connection's),
+  // a format can use the ``%CQL_...%`` commands listed in the :ref:`filter documentation
+  // <config_network_filters_cql_proxy_access_log>`. Without loggers, nothing is formatted and the
+  // filter does not read the fields that only a log needs.
+  //
+  // The ``filter`` of an access logger sees the connection, not the request: use
+  // ``access_log_options`` to select requests.
+  repeated config.accesslog.v3.AccessLog access_log = 6;
+
+  // Which requests are written to ``access_log``.
+  AccessLogOptions access_log_options = 7;
+
+  // How many requests awaiting a response the filter follows per connection, for latency
+  // statistics and access logs. Requests beyond that are forwarded as usual but not measured or
+  // logged; they are counted in ``request_untracked``. Defaults to 1024.
+  google.protobuf.UInt32Value max_tracked_requests = 8
+      [(validate.rules).uint32 = {lte: 32768 gte: 1}];
+}
+
+// Selects the requests that get an access log entry. All conditions that are set have to hold.
+message AccessLogOptions {
+  // Only requests that failed: the server answered with ``ERROR``, the filter answered itself, or
+  // no response arrived before the stream id was used again or the connection ended.
+  bool errors_only = 1;
+
+  // Only requests that took at least this long from the first byte of the request to the last
+  // byte of the response. Requests that got no response always qualify. ``EVENT`` frames never
+  // do.
+  google.protobuf.Duration min_duration = 2;
+
+  // Only one request in this many, counted per connection among those the other conditions let
+  // through. 0 and 1 log all of them.
+  uint32 sample_one_in = 3;
 }
 
 // How the Cassandra cluster is presented to drivers.

@@ -3,8 +3,10 @@
 #include <utility>
 
 #include "source/common/buffer/buffer_impl.h"
+#include "source/common/protobuf/utility.h"
 
 #include "absl/strings/string_view.h"
+#include "contrib/cql_proxy/filters/network/source/cql_access_log.h"
 
 namespace Envoy {
 namespace Extensions {
@@ -16,26 +18,107 @@ namespace {
 constexpr absl::string_view DecodeErrorDetails = "cql_proxy_decode_error";
 constexpr absl::string_view TopologyOverflowDetails = "cql_proxy_topology_overflow";
 constexpr absl::string_view TopologyUnownedDetails = "cql_proxy_topology_unowned";
+// Namespace of the connection's dynamic metadata.
+constexpr char MetadataNamespace[] = "envoy.filters.network.cql_proxy";
 
 } // namespace
 
-CqlFilterConfig::CqlFilterConfig(const Options& options, Stats::Scope& scope)
-    : session_options_(options.session_), stats_(generateStats(options.stat_prefix_, scope)) {}
+CqlFilterConfig::CqlFilterConfig(const Options& options, Stats::Scope& scope,
+                                 TimeSource& time_source)
+    : session_options_(options.session_), stats_(generateStats(options.stat_prefix_, scope)),
+      time_source_(time_source), access_logs_(options.access_logs_),
+      log_errors_only_(options.log_errors_only_), log_min_duration_(options.log_min_duration_),
+      log_sample_one_in_(options.log_sample_one_in_) {}
 
 CqlFilter::CqlFilter(CqlFilterConfigSharedPtr config)
     : config_(std::move(config)), session_(config_->sessionOptions(), *this) {}
 
 CqlFilter::~CqlFilter() {
-  if (connected_) {
-    config_->stats().cx_active_.dec();
-    if (session_.legacyPeersOnly()) {
-      // PLAN.md section 4.5: a client that learns addresses but no ports.
-      config_->stats().topology_legacy_peers_only_.inc();
-      if (session_.legacyClientMissesNodes()) {
-        config_->stats().topology_legacy_peers_unreachable_.inc();
-      }
+  if (!connected_) {
+    return;
+  }
+  CqlProxyStats& stats = config_->stats();
+  stats.cx_active_.dec();
+  switch (active_version_) {
+  case 3:
+    stats.cx_active_v3_.dec();
+    break;
+  case 4:
+    stats.cx_active_v4_.dec();
+    break;
+  case 5:
+    stats.cx_active_v5_.dec();
+    break;
+  default:
+    break;
+  }
+  // Whatever the close event did not account for (it comes before this in a real connection).
+  if (requests_active_ > 0) {
+    stats.request_active_.sub(requests_active_);
+  }
+  if (session_.legacyPeersOnly()) {
+    // PLAN.md section 4.5: a client that learns addresses but no ports.
+    stats.topology_legacy_peers_only_.inc();
+    if (session_.legacyClientMissesNodes()) {
+      stats.topology_legacy_peers_unreachable_.inc();
     }
   }
+}
+
+void CqlFilter::initializeReadFilterCallbacks(Network::ReadFilterCallbacks& callbacks) {
+  read_callbacks_ = &callbacks;
+  // To end the requests in flight, and to publish the connection's totals, when it closes.
+  read_callbacks_->connection().addConnectionCallbacks(*this);
+}
+
+void CqlFilter::takeTime() { session_.setTime(config_->timeSource().monotonicTime()); }
+
+void CqlFilter::syncRequestsActive() {
+  const uint64_t now = session_.requestsInFlight();
+  if (now > requests_active_) {
+    config_->stats().request_active_.add(now - requests_active_);
+  } else if (now < requests_active_) {
+    config_->stats().request_active_.sub(requests_active_ - now);
+  }
+  requests_active_ = now;
+}
+
+void CqlFilter::onEvent(Network::ConnectionEvent event) {
+  if (closed_ || (event != Network::ConnectionEvent::RemoteClose &&
+                  event != Network::ConnectionEvent::LocalClose)) {
+    return;
+  }
+  closed_ = true;
+  // Requests still in flight end here, each with its own log entry.
+  takeTime();
+  session_.finish();
+  syncRequestsActive();
+  // This filter was added before tcp_proxy, so its callback runs first and the totals are there
+  // when tcp_proxy writes the connection's access log entry.
+  publishMetadata();
+}
+
+void CqlFilter::publishMetadata() {
+  const ConnectionState& state = session_.state();
+  Protobuf::Struct metadata;
+  auto& fields = *metadata.mutable_fields();
+  const auto set_string = [&fields](const char* key, const std::string& value) {
+    if (!value.empty()) {
+      fields[key].set_string_value(value);
+    }
+  };
+  set_string("role", state.role_);
+  set_string("keyspace", state.keyspace_);
+  set_string("driver_name", state.driver_name_);
+  set_string("driver_version", state.driver_version_);
+  set_string("node", session_.boundNode());
+  if (state.protocol_version_ != 0) {
+    fields["protocol_version"].set_number_value(state.protocol_version_);
+    fields["compression"].set_string_value(compressionName(state.compression_));
+  }
+  fields["requests"].set_number_value(static_cast<double>(requests_completed_));
+  fields["requests_failed"].set_number_value(static_cast<double>(requests_failed_));
+  read_callbacks_->connection().streamInfo().setDynamicMetadata(MetadataNamespace, metadata);
 }
 
 void CqlFilter::resolveUpstream() {
@@ -59,6 +142,8 @@ void CqlFilter::resolveUpstream() {
 
 Network::FilterStatus CqlFilter::onNewConnection() {
   connected_ = true;
+  system_start_ = config_->timeSource().systemTime();
+  monotonic_start_ = config_->timeSource().monotonicTime();
   if (config_->topologyState() != nullptr) {
     // The address the client connected to. If it is the advertised endpoint of a node, the
     // client asked for that node. The upstream host, once known, has the last word.
@@ -96,7 +181,11 @@ Network::FilterStatus CqlFilter::onData(Buffer::Instance& data, bool end_stream)
     return Network::FilterStatus::StopIteration;
   }
   resolveUpstream();
-  if (!decode(cql::Direction::Request, data)) {
+  takeTime();
+  config_->stats().request_bytes_.add(data.length());
+  const bool decoded = decode(cql::Direction::Request, data);
+  syncRequestsActive();
+  if (!decoded) {
     // Nothing of this buffer is forwarded, not even the frames in front of the bad one.
     data.drain(data.length());
     onSessionFailure();
@@ -124,6 +213,8 @@ Network::FilterStatus CqlFilter::onWrite(Buffer::Instance& data, bool end_stream
     return Network::FilterStatus::StopIteration;
   }
   resolveUpstream();
+  takeTime();
+  config_->stats().response_bytes_.add(data.length());
 
   // Bytes at the front of `data` that go out as they are although the rest of it is owned.
   Buffer::OwnedImpl untouched;
@@ -152,6 +243,7 @@ Network::FilterStatus CqlFilter::onWrite(Buffer::Instance& data, bool end_stream
   } else {
     ok = decode(cql::Direction::Response, data);
   }
+  syncRequestsActive();
   if (!ok) {
     // tcp_proxy asserts that a write leaves the buffer empty, so it is drained here too.
     data.drain(data.length());
@@ -336,27 +428,48 @@ void CqlFilter::onUnsupportedVersion(cql::Direction direction, const cql::FrameH
 }
 
 void CqlFilter::onStartupAccepted(uint8_t version) {
+  CqlProxyStats& stats = config_->stats();
   switch (version) {
   case 3:
-    config_->stats().protocol_v3_.inc();
+    stats.protocol_v3_.inc();
+    stats.cx_active_v3_.inc();
+    active_version_ = version;
     break;
   case 4:
-    config_->stats().protocol_v4_.inc();
+    stats.protocol_v4_.inc();
+    stats.cx_active_v4_.inc();
+    active_version_ = version;
     break;
   case 5:
-    config_->stats().protocol_v5_.inc();
+    stats.protocol_v5_.inc();
+    stats.cx_active_v5_.inc();
+    active_version_ = version;
     break;
   default:
-    config_->stats().protocol_unsupported_.inc();
+    stats.protocol_unsupported_.inc();
+    break;
+  }
+  switch (session_.state().compression_) {
+  case cql::Compression::None:
+    stats.compression_none_.inc();
+    break;
+  case cql::Compression::Lz4:
+    stats.compression_lz4_.inc();
+    break;
+  case cql::Compression::Snappy:
+    stats.compression_snappy_.inc();
     break;
   }
   ENVOY_CONN_LOG(debug, "cql_proxy: the server accepted protocol version {}",
                  read_callbacks_->connection(), static_cast<uint32_t>(version));
+  publishMetadata();
 }
 
 void CqlFilter::onAuthResult(bool success) {
   if (success) {
     config_->stats().auth_success_.inc();
+    // The role is known from here on.
+    publishMetadata();
   } else {
     config_->stats().auth_failure_.inc();
   }
@@ -364,6 +477,53 @@ void CqlFilter::onAuthResult(bool success) {
 
 void CqlFilter::onErrorResponse(const cql::FrameHeader&, int32_t code) {
   CqlProxyStats& stats = config_->stats();
+  // The codes that share a family counter below, one by one.
+  switch (code) {
+  case cql::ErrorCodes::Unavailable:
+    stats.error_code_unavailable_.inc();
+    break;
+  case cql::ErrorCodes::Overloaded:
+    stats.error_code_overloaded_.inc();
+    break;
+  case cql::ErrorCodes::IsBootstrapping:
+    stats.error_code_is_bootstrapping_.inc();
+    break;
+  case cql::ErrorCodes::TruncateError:
+    stats.error_code_truncate_error_.inc();
+    break;
+  case cql::ErrorCodes::WriteTimeout:
+    stats.error_code_write_timeout_.inc();
+    break;
+  case cql::ErrorCodes::ReadTimeout:
+    stats.error_code_read_timeout_.inc();
+    break;
+  case cql::ErrorCodes::ReadFailure:
+    stats.error_code_read_failure_.inc();
+    break;
+  case cql::ErrorCodes::FunctionFailure:
+    stats.error_code_function_failure_.inc();
+    break;
+  case cql::ErrorCodes::WriteFailure:
+    stats.error_code_write_failure_.inc();
+    break;
+  case cql::ErrorCodes::CdcWriteFailure:
+    stats.error_code_cdc_write_failure_.inc();
+    break;
+  case cql::ErrorCodes::CasWriteUnknown:
+    stats.error_code_cas_write_unknown_.inc();
+    break;
+  case cql::ErrorCodes::Invalid:
+    stats.error_code_invalid_.inc();
+    break;
+  case cql::ErrorCodes::ConfigError:
+    stats.error_code_config_error_.inc();
+    break;
+  case cql::ErrorCodes::AlreadyExists:
+    stats.error_code_already_exists_.inc();
+    break;
+  default:
+    break;
+  }
   switch (code) {
   case cql::ErrorCodes::ServerError:
     stats.error_server_.inc();
@@ -425,6 +585,135 @@ void CqlFilter::onLocalReply(const cql::FrameHeader& request, int32_t error_code
   config_->stats().local_reply_total_.inc();
   ENVOY_CONN_LOG(debug, "cql_proxy: answering stream {} locally with error {:#06x}",
                  read_callbacks_->connection(), request.stream, error_code);
+}
+
+Stats::Histogram* CqlFilter::requestTimeHistogram(uint8_t opcode, bool upstream) {
+  CqlProxyStats& stats = config_->stats();
+  switch (static_cast<cql::Opcode>(opcode)) {
+  case cql::Opcode::Startup:
+    return upstream ? &stats.request_startup_upstream_time_ : &stats.request_startup_time_;
+  case cql::Opcode::Options:
+    return upstream ? &stats.request_options_upstream_time_ : &stats.request_options_time_;
+  case cql::Opcode::Query:
+    return upstream ? &stats.request_query_upstream_time_ : &stats.request_query_time_;
+  case cql::Opcode::Prepare:
+    return upstream ? &stats.request_prepare_upstream_time_ : &stats.request_prepare_time_;
+  case cql::Opcode::Execute:
+    return upstream ? &stats.request_execute_upstream_time_ : &stats.request_execute_time_;
+  case cql::Opcode::Batch:
+    return upstream ? &stats.request_batch_upstream_time_ : &stats.request_batch_time_;
+  case cql::Opcode::Register:
+    return upstream ? &stats.request_register_upstream_time_ : &stats.request_register_time_;
+  case cql::Opcode::AuthResponse:
+    return upstream ? &stats.request_auth_response_upstream_time_
+                    : &stats.request_auth_response_time_;
+  default:
+    return nullptr;
+  }
+}
+
+bool CqlFilter::shouldLog(const RequestRecord& record) {
+  if (config_->logErrorsOnly() && !record.failed()) {
+    return false;
+  }
+  if (config_->logMinDuration().count() > 0) {
+    // A request without a response has no duration; it took at least until now.
+    const std::optional<std::chrono::microseconds> duration = record.duration();
+    if (duration.has_value() && *duration < config_->logMinDuration()) {
+      return false;
+    }
+    if (record.outcome_ == RequestOutcome::Event) {
+      return false;
+    }
+  }
+  const uint32_t one_in = config_->logSampleOneIn();
+  return one_in <= 1 || log_sample_counter_++ % one_in == 0;
+}
+
+void CqlFilter::onRequestComplete(const RequestRecord& record) {
+  CqlProxyStats& stats = config_->stats();
+  switch (record.outcome_) {
+  case RequestOutcome::Response: {
+    // Latency as this filter sees it. See RequestRecord for what the two numbers span.
+    const std::optional<std::chrono::microseconds> total = record.duration();
+    if (total.has_value()) {
+      stats.request_time_.recordValue(total->count());
+      Stats::Histogram* by_opcode = requestTimeHistogram(record.opcode_, false);
+      if (by_opcode != nullptr) {
+        by_opcode->recordValue(total->count());
+      }
+    }
+    const std::optional<std::chrono::microseconds> upstream = record.upstreamDuration();
+    if (upstream.has_value()) {
+      stats.request_upstream_time_.recordValue(upstream->count());
+      Stats::Histogram* by_opcode = requestTimeHistogram(record.opcode_, true);
+      if (by_opcode != nullptr) {
+        by_opcode->recordValue(upstream->count());
+      }
+    }
+    break;
+  }
+  case RequestOutcome::Superseded:
+    stats.request_superseded_.inc();
+    break;
+  case RequestOutcome::ConnectionClosed:
+    stats.request_unanswered_.inc();
+    break;
+  case RequestOutcome::LocalReply:
+  case RequestOutcome::Event:
+    break;
+  }
+  if (record.result_kind_.has_value()) {
+    switch (*record.result_kind_) {
+    case cql::ResultKind::Void:
+      stats.result_void_.inc();
+      break;
+    case cql::ResultKind::Rows:
+      stats.result_rows_.inc();
+      break;
+    case cql::ResultKind::SetKeyspace:
+      stats.result_set_keyspace_.inc();
+      break;
+    case cql::ResultKind::Prepared:
+      stats.result_prepared_.inc();
+      break;
+    case cql::ResultKind::SchemaChange:
+      stats.result_schema_change_.inc();
+      break;
+    default:
+      break;
+    }
+  }
+  if (record.outcome_ != RequestOutcome::Event) {
+    requests_completed_++;
+    if (record.failed()) {
+      requests_failed_++;
+    }
+  }
+
+  if (config_->accessLogs().empty() || !shouldLog(record)) {
+    return;
+  }
+  const std::string node = session_.boundNode();
+  const CqlLogEntry entry(record, session_.state(), node,
+                          system_start_ + std::chrono::duration_cast<SystemTime::duration>(
+                                              record.request_start_ - monotonic_start_));
+  Formatter::Context context;
+  context.setExtension(entry);
+  // The connection's stream info: Envoy's own commands (addresses, upstream host, TLS peer,
+  // %START_TIME%, %DURATION%) describe the connection, the CQL commands the request.
+  const StreamInfo::StreamInfo& stream_info = read_callbacks_->connection().streamInfo();
+  for (const AccessLog::InstanceSharedPtr& access_log : config_->accessLogs()) {
+    access_log->log(context, stream_info);
+  }
+}
+
+void CqlFilter::onRequestUntracked(const cql::FrameHeader&) {
+  config_->stats().request_untracked_.inc();
+}
+
+void CqlFilter::onResponseUnmatched(const cql::FrameHeader&) {
+  config_->stats().response_unmatched_.inc();
 }
 
 void CqlFilter::onTopologyOutcome(const cql::FrameHeader& header,

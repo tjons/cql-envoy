@@ -126,6 +126,13 @@ std::vector<ReplayUnit> splitUnits(const std::vector<ReplayUnit>& units, size_t 
 // A complete protocol v3/v4 frame (also the framing of v5 before the handshake completes).
 std::string legacyFrame(uint8_t version, bool response, int16_t stream, uint8_t opcode,
                         const std::string& body);
+// The same with frame flags (cql::FrameFlags).
+std::string legacyFrameWithFlags(uint8_t version, bool response, int16_t stream, uint8_t opcode,
+                                 uint8_t flags, const std::string& body);
+// The part of a response body that the Warning flag announces: a list of strings.
+std::string warningsPrefix(const std::vector<std::string>& warnings);
+// The part of a body that the CustomPayload flag announces: a map of one key and value.
+std::string customPayloadPrefix(const std::string& key, const std::string& value);
 // The frames, each as built by legacyFrame(), packed into one self-contained v5 segment.
 std::string segment(const std::vector<std::string>& frames);
 

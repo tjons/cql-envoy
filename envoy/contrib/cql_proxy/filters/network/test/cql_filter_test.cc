@@ -409,9 +409,11 @@ TEST(CqlFilterTest, MaxFrameSize) {
 
 TEST(CqlFilterTest, ActiveConnectionGauge) {
   Stats::IsolatedStoreImpl store;
+  FakeTimeSource time;
   CqlFilterConfig::Options options;
   options.stat_prefix_ = "cql.test";
-  CqlFilterConfigSharedPtr config = std::make_shared<CqlFilterConfig>(options, *store.rootScope());
+  CqlFilterConfigSharedPtr config =
+      std::make_shared<CqlFilterConfig>(options, *store.rootScope(), time);
   {
     CqlFilter never_connected(config);
     CqlFilter filter(config);

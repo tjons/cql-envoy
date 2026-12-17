@@ -23,6 +23,7 @@
 # pool may land on other nodes. Listing the node addresses as contact points avoids it.
 #
 # Stats: curl -s 172.30.42.50:9901/stats | grep '^cql\.'
+# Per-request access log: Envoy's standard output (access_log under each cql_proxy).
 admin:
   address:
     socket_address:
@@ -47,6 +48,21 @@ static_resources:
           # The default is 256 MiB, the limit of the protocol. Keep it in line with
           # native_transport_max_frame_size of the cluster.
           max_frame_size: 16777216
+          # One line per CQL request on Envoy's standard output; remove it to switch per-request
+          # logging off. The %CQL_...% commands are the filter's, the others are Envoy's and
+          # describe the connection.
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "[%CQL_START_TIME%] %CQL_OPCODE% stream=%CQL_STREAM% v%CQL_PROTOCOL_VERSION% role=%CQL_ROLE% keyspace=%CQL_KEYSPACE% consistency=%CQL_CONSISTENCY% outcome=%CQL_OUTCOME% result=%CQL_RESULT_KIND% error=%CQL_ERROR_NAME% bytes=%CQL_REQUEST_BYTES%/%CQL_RESPONSE_BYTES% us=%CQL_DURATION%/%CQL_UPSTREAM_DURATION% client=%DOWNSTREAM_REMOTE_ADDRESS% upstream=%UPSTREAM_HOST% driver=%CQL_DRIVER_NAME%/%CQL_DRIVER_VERSION%\n"
+          # Uncomment to log only what failed or took 100 ms or more, or one request in ten.
+          # access_log_options:
+          #   errors_only: true
+          #   min_duration: 0.1s
+          #   sample_one_in: 10
           topology:
             mode: MIRRORED
             contact_address: "172.30.42.50"
@@ -89,6 +105,21 @@ static_resources:
           # The default is 256 MiB, the limit of the protocol. Keep it in line with
           # native_transport_max_frame_size of the cluster.
           max_frame_size: 16777216
+          # One line per CQL request on Envoy's standard output; remove it to switch per-request
+          # logging off. The %CQL_...% commands are the filter's, the others are Envoy's and
+          # describe the connection.
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "[%CQL_START_TIME%] %CQL_OPCODE% stream=%CQL_STREAM% v%CQL_PROTOCOL_VERSION% role=%CQL_ROLE% keyspace=%CQL_KEYSPACE% consistency=%CQL_CONSISTENCY% outcome=%CQL_OUTCOME% result=%CQL_RESULT_KIND% error=%CQL_ERROR_NAME% bytes=%CQL_REQUEST_BYTES%/%CQL_RESPONSE_BYTES% us=%CQL_DURATION%/%CQL_UPSTREAM_DURATION% client=%DOWNSTREAM_REMOTE_ADDRESS% upstream=%UPSTREAM_HOST% driver=%CQL_DRIVER_NAME%/%CQL_DRIVER_VERSION%\n"
+          # Uncomment to log only what failed or took 100 ms or more, or one request in ten.
+          # access_log_options:
+          #   errors_only: true
+          #   min_duration: 0.1s
+          #   sample_one_in: 10
           topology:
             mode: MIRRORED
             contact_address: "172.30.42.50"
@@ -131,6 +162,21 @@ static_resources:
           # The default is 256 MiB, the limit of the protocol. Keep it in line with
           # native_transport_max_frame_size of the cluster.
           max_frame_size: 16777216
+          # One line per CQL request on Envoy's standard output; remove it to switch per-request
+          # logging off. The %CQL_...% commands are the filter's, the others are Envoy's and
+          # describe the connection.
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "[%CQL_START_TIME%] %CQL_OPCODE% stream=%CQL_STREAM% v%CQL_PROTOCOL_VERSION% role=%CQL_ROLE% keyspace=%CQL_KEYSPACE% consistency=%CQL_CONSISTENCY% outcome=%CQL_OUTCOME% result=%CQL_RESULT_KIND% error=%CQL_ERROR_NAME% bytes=%CQL_REQUEST_BYTES%/%CQL_RESPONSE_BYTES% us=%CQL_DURATION%/%CQL_UPSTREAM_DURATION% client=%DOWNSTREAM_REMOTE_ADDRESS% upstream=%UPSTREAM_HOST% driver=%CQL_DRIVER_NAME%/%CQL_DRIVER_VERSION%\n"
+          # Uncomment to log only what failed or took 100 ms or more, or one request in ten.
+          # access_log_options:
+          #   errors_only: true
+          #   min_duration: 0.1s
+          #   sample_one_in: 10
           topology:
             mode: MIRRORED
             contact_address: "172.30.42.50"
@@ -173,6 +219,21 @@ static_resources:
           # The default is 256 MiB, the limit of the protocol. Keep it in line with
           # native_transport_max_frame_size of the cluster.
           max_frame_size: 16777216
+          # One line per CQL request on Envoy's standard output; remove it to switch per-request
+          # logging off. The %CQL_...% commands are the filter's, the others are Envoy's and
+          # describe the connection.
+          access_log:
+          - name: envoy.access_loggers.stdout
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+              log_format:
+                text_format_source:
+                  inline_string: "[%CQL_START_TIME%] %CQL_OPCODE% stream=%CQL_STREAM% v%CQL_PROTOCOL_VERSION% role=%CQL_ROLE% keyspace=%CQL_KEYSPACE% consistency=%CQL_CONSISTENCY% outcome=%CQL_OUTCOME% result=%CQL_RESULT_KIND% error=%CQL_ERROR_NAME% bytes=%CQL_REQUEST_BYTES%/%CQL_RESPONSE_BYTES% us=%CQL_DURATION%/%CQL_UPSTREAM_DURATION% client=%DOWNSTREAM_REMOTE_ADDRESS% upstream=%UPSTREAM_HOST% driver=%CQL_DRIVER_NAME%/%CQL_DRIVER_VERSION%\n"
+          # Uncomment to log only what failed or took 100 ms or more, or one request in ten.
+          # access_log_options:
+          #   errors_only: true
+          #   min_duration: 0.1s
+          #   sample_one_in: 10
           topology:
             mode: MIRRORED
             contact_address: "172.30.42.50"

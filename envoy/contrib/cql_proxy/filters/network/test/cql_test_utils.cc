@@ -384,6 +384,36 @@ std::string legacyFrame(uint8_t version, bool response, int16_t stream, uint8_t 
   return toString(out);
 }
 
+std::string legacyFrameWithFlags(uint8_t version, bool response, int16_t stream, uint8_t opcode,
+                                 uint8_t flags, const std::string& body) {
+  cql::FrameHeader header;
+  header.version = version;
+  header.response = response;
+  header.flags = flags;
+  header.stream = stream;
+  header.opcode = opcode;
+  cql::Buffer out;
+  cql::appendFrame(out, header, cql::asBytes(body));
+  return toString(out);
+}
+
+std::string warningsPrefix(const std::vector<std::string>& warnings) {
+  cql::Buffer out;
+  cql::putU16(out, static_cast<uint16_t>(warnings.size()));
+  for (const std::string& warning : warnings) {
+    cql::putString(out, warning);
+  }
+  return toString(out);
+}
+
+std::string customPayloadPrefix(const std::string& key, const std::string& value) {
+  cql::Buffer out;
+  cql::putU16(out, 1);
+  cql::putString(out, key);
+  cql::putValue(out, cql::Value::of(cql::asBytes(value)));
+  return toString(out);
+}
+
 std::string segment(const std::vector<std::string>& frames) {
   std::string payload;
   for (const std::string& frame : frames) {

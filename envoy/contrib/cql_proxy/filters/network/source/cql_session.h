@@ -8,6 +8,7 @@
 
 #include "envoy/common/pure.h"
 
+#include "contrib/cql_proxy/filters/network/source/cql_requests.h"
 #include "cql_analyzer/cache.h"
 #include "cql_codec/connection.h"
 #include "cql_codec/messages.h"
@@ -39,6 +40,9 @@ struct ConnectionState {
   std::string role_;
   // The keyspace in use, from the last Set_keyspace result.
   std::string keyspace_;
+  // DRIVER_NAME and DRIVER_VERSION of the STARTUP, as the client sent them.
+  std::string driver_name_;
+  std::string driver_version_;
 };
 
 /**
@@ -64,6 +68,15 @@ public:
   virtual void onSegment(cql::Direction direction, uint32_t frames) PURE;
   // The request was not forwarded; an ERROR with `error_code` was queued for the client.
   virtual void onLocalReply(const cql::FrameHeader& request, int32_t error_code) PURE;
+  // A request has ended: its response has passed completely, the filter answered it, another
+  // request took its stream id, or the connection ended. Also called for every EVENT frame, with
+  // RequestOutcome::Event. The record is gone when the call returns.
+  virtual void onRequestComplete(const RequestRecord& record) PURE;
+  // A request could not be followed because too many are in flight on the connection. It is
+  // forwarded all the same; it gets no record, no latency sample and no access log entry.
+  virtual void onRequestUntracked(const cql::FrameHeader& header) PURE;
+  // A response arrived on a stream id with no request on record.
+  virtual void onResponseUnmatched(const cql::FrameHeader& header) PURE;
   // Topology rewriting looked at a RESULT or EVENT from the server; outcome.action says what
   // became of the frame.
   virtual void onTopologyOutcome(const cql::FrameHeader& header,
@@ -83,6 +96,12 @@ struct SessionOptions {
   // Development switch: answer a QUERY whose text contains this string with Unauthorized instead
   // of forwarding it. Implies rebuild_requests_.
   std::string reject_query_substring_;
+  // Requests in flight that are followed per connection. A driver uses up to 32768 stream ids;
+  // a record is about 150 bytes.
+  size_t max_tracked_requests_{1024};
+  // Read the consistency level and the prepared id out of QUERY and EXECUTE bodies as they
+  // stream by. Only access logging needs them.
+  bool capture_request_fields_{false};
   // Topology rewriting for mirrored mode (PLAN.md sections 4.4 and 4.5). Null: disabled. The
   // state is shared by every connection that uses the same topology configuration.
   std::shared_ptr<cql::topology::TopologyState> topology_state_;
@@ -161,6 +180,18 @@ public:
   static constexpr uint32_t MaxInspectedResultSize = 1024;
 
   Session(const SessionOptions& options, SessionCallbacks& callbacks);
+
+  // The time of the filter call that is being handled. Every frame event in the decode calls
+  // that follow is stamped with it.
+  void setTime(RequestTime now) { now_ = now; }
+  // Requests awaiting a response.
+  size_t requestsInFlight() const { return requests_.size(); }
+  // Ends every request still in flight with RequestOutcome::ConnectionClosed. For the end of
+  // the connection.
+  void finish();
+  // The host_id of the node this connection is bound to, as far as topology rewriting knows
+  // it. Empty otherwise.
+  std::string boundNode() const;
 
   // Decodes bytes received from the client (server). Any chunking is accepted. Returns false
   // once a direction has failed; error() then says why and nothing more must be forwarded.
@@ -286,7 +317,15 @@ private:
   // The message part of a buffered frame body, decompressed if needed. False if it cannot be
   // read.
   bool plainMessage(const cql::Frame& frame, cql::Buffer& scratch, cql::Bytes& message) const;
+  // The body of a buffered frame, decompressed if needed. False if it cannot be read.
+  bool plainBody(const cql::Frame& frame, cql::Buffer& scratch, cql::Bytes& body) const;
   void noteAuthResponse(const cql::Frame& frame);
+  // Request records.
+  void openRequest(const cql::FrameHeader& header);
+  void endRequestFrame();
+  void beginResponse(const cql::FrameHeader& header);
+  void endResponseFrame();
+  void completeRequest(RequestRecord& record, RequestOutcome outcome);
   void noteError(const cql::Frame& frame);
   void noteResult(const cql::Frame& frame);
   bool queryContains(const cql::Frame& frame, const std::string& needle) const;
@@ -331,6 +370,21 @@ private:
   // User name of the last SASL PLAIN token, not yet confirmed by the server.
   std::string claimed_role_;
   uint32_t frames_in_segment_[2] = {0, 0};
+
+  RequestTime now_{};
+  // When the first byte of the frame or segment that is being received arrived, per direction
+  // (request, response). A v5 frame is only seen once its whole segment is there and verified,
+  // which can be several calls after its first byte.
+  RequestTime unit_start_[2] = {};
+  RequestTable requests_;
+  // The request and the response whose frame is passing, if they are followed. A direction
+  // carries one frame at a time.
+  RequestRecord* current_request_{nullptr};
+  RequestRecord* current_response_{nullptr};
+  // The record of an EVENT frame that is passing.
+  RequestRecord event_record_;
+  FieldScanner request_scanner_;
+  FieldScanner response_scanner_;
   std::vector<LocalReply> local_replies_;
 };
 

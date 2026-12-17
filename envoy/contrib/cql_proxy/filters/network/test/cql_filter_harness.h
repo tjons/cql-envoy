@@ -1,18 +1,25 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "source/common/buffer/buffer_impl.h"
-#include "source/common/network/utility.h"
-#include "source/common/stats/isolated_store_impl.h"
+#include "envoy/access_log/access_log.h"
+#include "envoy/common/time.h"
 
+#include "source/common/buffer/buffer_impl.h"
+#include "source/common/formatter/substitution_formatter.h"
+#include "source/common/network/utility.h"
+
+#include "test/common/stats/stat_test_utility.h"
 #include "test/mocks/network/mocks.h"
 #include "test/mocks/upstream/host.h"
 #include "test/test_common/environment.h"
 
+#include "contrib/cql_proxy/filters/network/source/cql_access_log.h"
 #include "contrib/cql_proxy/filters/network/source/cql_filter.h"
 #include "contrib/cql_proxy/filters/network/test/cql_test_utils.h"
 #include "gmock/gmock.h"
@@ -24,20 +31,109 @@ namespace NetworkFilters {
 namespace CqlProxy {
 
 /**
- * A filter configuration with a stats store of its own. Several connections can share one, as
- * the connections of a filter chain do.
+ * A clock that moves only when a test says so.
+ */
+class FakeTimeSource : public TimeSource {
+public:
+  // TimeSource
+  SystemTime systemTime() override { return system_; }
+  MonotonicTime monotonicTime() override { return monotonic_; }
+
+  void advance(std::chrono::microseconds by) {
+    system_ += by;
+    monotonic_ += by;
+  }
+
+private:
+  SystemTime system_{std::chrono::seconds(1700000000)};
+  MonotonicTime monotonic_{std::chrono::seconds(1000)};
+};
+
+/**
+ * An access logger that keeps what it is asked to log, formatted with the filter's commands.
+ */
+class CapturingAccessLog : public AccessLog::Instance {
+public:
+  explicit CapturingAccessLog(const std::string& format) {
+    std::vector<Formatter::CommandParserPtr> parsers;
+    parsers.push_back(createCqlCommandParser());
+    auto formatter = Formatter::FormatterImpl::create(format, false, parsers);
+    EXPECT_TRUE(formatter.ok()) << formatter.status();
+    if (formatter.ok()) {
+      formatter_ = std::move(*formatter);
+    }
+  }
+
+  // AccessLog::Instance
+  void log(const AccessLog::LogContext& context,
+           const StreamInfo::StreamInfo& stream_info) override {
+    if (formatter_ != nullptr) {
+      lines_.push_back(formatter_->format(context, stream_info));
+    }
+  }
+
+  std::vector<std::string> lines_;
+
+private:
+  Formatter::FormatterPtr formatter_;
+};
+
+/**
+ * What a test can set besides the session options: a per-request access log with this format,
+ * and which requests it gets.
+ */
+struct HarnessOptions {
+  SessionOptions session_;
+  // Empty: no access log.
+  std::string log_format_;
+  bool log_errors_only_{false};
+  std::chrono::microseconds log_min_duration_{0};
+  uint32_t log_sample_one_in_{0};
+};
+
+/**
+ * A filter configuration with a stats store and a clock of its own. Several connections can
+ * share one, as the connections of a filter chain do.
  */
 class ConfigHolder {
 public:
-  explicit ConfigHolder(const SessionOptions& session_options = {}) {
+  explicit ConfigHolder(const SessionOptions& session_options = {})
+      : ConfigHolder(HarnessOptions{session_options, "", false, std::chrono::microseconds(0), 0}) {}
+  explicit ConfigHolder(const HarnessOptions& harness_options) {
     CqlFilterConfig::Options options;
     options.stat_prefix_ = "cql.test";
-    options.session_ = session_options;
-    config_ = std::make_shared<CqlFilterConfig>(options, *store_.rootScope());
+    options.session_ = harness_options.session_;
+    if (!harness_options.log_format_.empty()) {
+      log_ = std::make_shared<CapturingAccessLog>(harness_options.log_format_);
+      options.access_logs_.push_back(log_);
+      // As the factory does when loggers are configured.
+      options.session_.capture_request_fields_ = true;
+    }
+    options.log_errors_only_ = harness_options.log_errors_only_;
+    options.log_min_duration_ = harness_options.log_min_duration_;
+    options.log_sample_one_in_ = harness_options.log_sample_one_in_;
+    config_ = std::make_shared<CqlFilterConfig>(options, *store_.rootScope(), time_);
   }
 
-  Stats::IsolatedStoreImpl store_;
+  void advanceTime(std::chrono::microseconds by) { time_.advance(by); }
+  // The entries the access log has written so far.
+  std::vector<std::string>& logLines() { return log_ != nullptr ? log_->lines_ : no_lines_; }
+  // The values recorded in the histogram cql.test.<name>.
+  std::vector<uint64_t> histogramValues(const std::string& name) {
+    const std::string full_name = "cql.test." + name;
+    if (!store_.histogramRecordedValues(full_name)) {
+      return {};
+    }
+    return store_.histogramValues(full_name, false);
+  }
+
+  Stats::TestUtil::TestStore store_;
+  FakeTimeSource time_;
+  std::shared_ptr<CapturingAccessLog> log_;
   CqlFilterConfigSharedPtr config_;
+
+private:
+  std::vector<std::string> no_lines_;
 };
 
 /**
@@ -51,11 +147,36 @@ public:
   // connected to.
   explicit FilterHarness(const SessionOptions& session_options = {},
                          const std::string& local_address = "", uint32_t local_port = 0)
-      : own_config_(std::make_unique<ConfigHolder>(session_options)) {
+      : own_config_(std::make_unique<ConfigHolder>(session_options)), config_(*own_config_) {
     initialize(own_config_->config_, local_address, local_port);
   }
+  explicit FilterHarness(const HarnessOptions& harness_options)
+      : own_config_(std::make_unique<ConfigHolder>(harness_options)), config_(*own_config_) {
+    initialize(own_config_->config_, "", 0);
+  }
   // A connection of an existing configuration.
-  explicit FilterHarness(ConfigHolder& shared) { initialize(shared.config_, "", 0); }
+  explicit FilterHarness(ConfigHolder& shared) : config_(shared) {
+    initialize(shared.config_, "", 0);
+  }
+
+  void advanceTime(std::chrono::microseconds by) { config_.advanceTime(by); }
+  std::vector<std::string>& logLines() { return config_.logLines(); }
+  // The peer closes the connection.
+  void closeConnection() {
+    read_callbacks_.connection_.raiseEvent(Network::ConnectionEvent::RemoteClose);
+  }
+  // A field of the dynamic metadata the filter published for the connection; empty or 0 if it
+  // is not there.
+  std::string metadataString(const std::string& key) {
+    const auto& fields = metadata_["envoy.filters.network.cql_proxy"].fields();
+    const auto it = fields.find(key);
+    return it == fields.end() ? "" : it->second.string_value();
+  }
+  double metadataNumber(const std::string& key) {
+    const auto& fields = metadata_["envoy.filters.network.cql_proxy"].fields();
+    const auto it = fields.find(key);
+    return it == fields.end() ? 0 : it->second.number_value();
+  }
 
   // The upstream host tcp_proxy connected this connection to.
   void setUpstreamHost(const std::string& address, uint32_t port) {
@@ -135,6 +256,7 @@ public:
   void destroyFilter() { filter_.reset(); }
 
   std::unique_ptr<ConfigHolder> own_config_;
+  ConfigHolder& config_;
   testing::NiceMock<Network::MockReadFilterCallbacks> read_callbacks_;
   testing::NiceMock<Network::MockWriteFilterCallbacks> write_callbacks_;
   std::unique_ptr<CqlFilter> filter_;
@@ -146,6 +268,7 @@ public:
   // How often the filter closed the connection, and the reason it gave.
   uint64_t closes_{0};
   std::string termination_details_;
+  std::map<std::string, Protobuf::Struct> metadata_;
 
 private:
   void initialize(const CqlFilterConfigSharedPtr& config, const std::string& local_address,
@@ -169,8 +292,17 @@ private:
           downstream_.append(data.toString());
           data.drain(data.length());
         }));
+    // Closing raises the close event, as a real connection does.
     ON_CALL(read_callbacks_.connection_, close(testing::_))
-        .WillByDefault(testing::Invoke([this](Network::ConnectionCloseType) { closes_++; }));
+        .WillByDefault(testing::Invoke([this](Network::ConnectionCloseType) {
+          closes_++;
+          read_callbacks_.connection_.raiseEvent(Network::ConnectionEvent::LocalClose);
+        }));
+    ON_CALL(read_callbacks_.connection_.stream_info_, setDynamicMetadata(testing::_, testing::_))
+        .WillByDefault(
+            testing::Invoke([this](const std::string& name, const Protobuf::Struct& value) {
+              metadata_[name] = value;
+            }));
     ON_CALL(read_callbacks_.connection_.stream_info_, setConnectionTerminationDetails(testing::_))
         .WillByDefault(testing::Invoke(
             [this](absl::string_view details) { termination_details_ = std::string(details); }));

@@ -1,5 +1,6 @@
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "envoy/registry/registry.h"
 
@@ -94,6 +95,80 @@ max_frame_size: 16
   EXPECT_EQ(Network::FilterStatus::StopIteration, filter->onData(data, false));
   EXPECT_EQ(0, data.length());
   EXPECT_EQ(1, filter->stats().decoder_error_request_.value());
+}
+
+// Access loggers are made by Envoy's factory with the filter's commands added, and they get one
+// entry per request.
+TEST(CqlProxyConfigTest, AccessLog) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  std::vector<std::string> written;
+  ON_CALL(*context.server_factory_context_.access_log_manager_.file_, write(_))
+      .WillByDefault([&](absl::string_view data) { written.emplace_back(data); });
+  std::shared_ptr<CqlFilter> filter = createFilter(R"EOF(
+stat_prefix: test
+max_tracked_requests: 1
+access_log:
+- name: envoy.access_loggers.file
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+    path: /dev/null
+    log_format:
+      text_format_source:
+        inline_string: "%CQL_OPCODE% %CQL_STREAM% %CQL_CONSISTENCY% %CQL_ERROR_NAME% %PROTOCOL%\n"
+access_log_options:
+  errors_only: true
+)EOF",
+                                                   context);
+  ASSERT_NE(nullptr, filter);
+  NiceMock<Network::MockReadFilterCallbacks> read_callbacks;
+  NiceMock<Network::MockWriteFilterCallbacks> write_callbacks;
+  filter->initializeReadFilterCallbacks(read_callbacks);
+  filter->initializeWriteFilterCallbacks(write_callbacks);
+
+  // Two requests in one buffer: only one is followed.
+  Buffer::OwnedImpl requests(legacyFrame(4, false, 1, 0x07, queryBody(4, "SELECT 1")) +
+                             legacyFrame(4, false, 2, 0x07, queryBody(4, "SELECT 2")));
+  EXPECT_EQ(Network::FilterStatus::Continue, filter->onData(requests, false));
+  EXPECT_EQ(1, filter->stats().request_untracked_.value());
+  // A result, which errors_only keeps out of the log, and then an error on the same stream.
+  Buffer::OwnedImpl result(legacyFrame(4, true, 1, 0x08, voidResultBody()));
+  EXPECT_EQ(Network::FilterStatus::Continue, filter->onWrite(result, false));
+  EXPECT_EQ(0, written.size());
+  Buffer::OwnedImpl again(legacyFrame(4, false, 1, 0x07, queryBody(4, "SELECT 1")));
+  EXPECT_EQ(Network::FilterStatus::Continue, filter->onData(again, false));
+  Buffer::OwnedImpl error(legacyFrame(4, true, 1, 0x00, errorBody(4, 0x1001, "overloaded")));
+  EXPECT_EQ(Network::FilterStatus::Continue, filter->onWrite(error, false));
+  ASSERT_EQ(1, written.size());
+  // The consistency level is read from requests because there is a logger.
+  EXPECT_EQ("QUERY 1 ONE Overloaded -\n", written[0]);
+}
+
+// A format with a command nobody knows is refused when the configuration is loaded.
+TEST(CqlProxyConfigTest, AccessLogWithUnknownCommand) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  ProtoConfig config;
+  TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+access_log:
+- name: envoy.access_loggers.file
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+    path: /dev/null
+    log_format:
+      text_format_source:
+        inline_string: "%CQL_QUERY_TEXT%"
+)EOF",
+                                       config);
+  CqlProxyConfigFactory factory;
+  EXPECT_THROW(
+      {
+        auto result = factory.createFilterFactoryFromProto(config, context);
+        EXPECT_FALSE(result.ok());
+        if (!result.ok()) {
+          throw EnvoyException(std::string(result.status().message()));
+        }
+      },
+      EnvoyException);
 }
 
 TEST(CqlProxyConfigTest, ExperimentalSwitches) {

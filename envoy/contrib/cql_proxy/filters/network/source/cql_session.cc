@@ -107,6 +107,11 @@ cql::BodyMode Session::Sink::onHeader(const cql::FrameHeader& header) {
   if (session_.isRequest(direction_)) {
     session_.callbacks_.onRequestFrame(header);
     buffered = session_.wantsRequestBody(header);
+    session_.openRequest(header);
+    if (buffered) {
+      // A buffered body is scanned in one piece when it is complete, decompressed if need be.
+      session_.request_scanner_.stop();
+    }
     if (session_.tracker_ != nullptr && header.is(cql::Opcode::Register)) {
       // Whatever it registers for: the tracker wants to see every EVENT, and one may now arrive
       // at any time. Drivers register on their control connection only.
@@ -126,6 +131,10 @@ cql::BodyMode Session::Sink::onHeader(const cql::FrameHeader& header) {
       }
     }
     buffered = session_.wantsResponseBody(header);
+    session_.beginResponse(header);
+    if (buffered) {
+      session_.response_scanner_.stop();
+    }
     if (session_.tracker_ != nullptr && !session_.responses_owned_ &&
         header.version <= cql::kMaxVersion && session_.tracker_->wantsResponse(header)) {
       // The frame may have to be replaced, which cannot be done to a stream that is passing
@@ -158,8 +167,10 @@ void Session::Sink::onFrame(const cql::Frame& frame) {
   }
   if (session_.isRequest(direction_)) {
     session_.onRequestFrame(frame);
+    session_.endRequestFrame();
   } else {
     session_.onResponseFrame(frame);
+    session_.endResponseFrame();
     if (session_.pause_at_response_boundary_ && !isSegmented(frame.framing)) {
       // The end of a v3/v4 frame is a boundary.
       session_.codec_.response().pause();
@@ -175,9 +186,19 @@ void Session::Sink::onBodyChunk(const cql::FrameHeader&, cql::Bytes chunk, bool 
   if (last && isSegmented(framing)) {
     session_.frames_in_segment_[session_.isRequest(direction_) ? 0 : 1]++;
   }
-  if (last && !isSegmented(framing) && !session_.isRequest(direction_) &&
-      session_.pause_at_response_boundary_) {
-    session_.codec_.response().pause();
+  if (session_.isRequest(direction_)) {
+    session_.request_scanner_.feed(chunk);
+    if (last) {
+      session_.endRequestFrame();
+    }
+    return;
+  }
+  session_.response_scanner_.feed(chunk);
+  if (last) {
+    session_.endResponseFrame();
+    if (!isSegmented(framing) && session_.pause_at_response_boundary_) {
+      session_.codec_.response().pause();
+    }
   }
 }
 
@@ -185,6 +206,8 @@ void Session::Sink::onSegmentEnd(const cql::SegmentInfo& info) {
   uint32_t& frames = session_.frames_in_segment_[session_.isRequest(direction_) ? 0 : 1];
   session_.callbacks_.onSegment(direction_, frames);
   frames = 0;
+  // The next segment starts arriving in this call at the earliest.
+  session_.unit_start_[session_.isRequest(direction_) ? 0 : 1] = session_.now_;
   if (session_.owns(direction_)) {
     cql::FrameDecoder& decoder = session_.decoder(direction_);
     if (!session_.rebuilder(direction_).endSegment(info.self_contained, decoder.framing())) {
@@ -205,7 +228,7 @@ Session::Session(const SessionOptions& options, SessionCallbacks& callbacks)
       owns_requests_(options.rebuild_requests_ || !options.reject_query_substring_.empty()),
       responses_owned_(options.rebuild_responses_), codec_(decoderConfig(options)),
       request_sink_(*this, cql::Direction::Request),
-      response_sink_(*this, cql::Direction::Response) {
+      response_sink_(*this, cql::Direction::Response), requests_(options.max_tracked_requests_) {
   if (options_.topology_state_ != nullptr) {
     // Until STARTUP names the driver, events are rewritten. No event can arrive before then.
     makeTracker(options_.event_addresses_.value_or(cql::topology::EventAddressMode::Rewrite));
@@ -336,6 +359,10 @@ bool Session::onRequestData(cql::Bytes data) {
   if (!error_.ok()) {
     return false;
   }
+  if (codec_.request().bufferedBytes() == 0) {
+    // Nothing of an earlier call is pending: what arrives now starts now.
+    unit_start_[0] = now_;
+  }
   const cql::Status status = codec_.onRequestData(data, request_sink_);
   if (!status.ok()) {
     return fail(cql::Direction::Request, status);
@@ -348,6 +375,9 @@ bool Session::onResponseData(cql::Bytes data) {
     return false;
   }
   const bool request_was_paused = codec_.request().paused();
+  if (codec_.response().bufferedBytes() == 0) {
+    unit_start_[1] = now_;
+  }
   const cql::Status status = codec_.onResponseData(data, response_sink_);
   if (!status.ok()) {
     return fail(cql::Direction::Response, status);
@@ -435,6 +465,15 @@ void Session::onRequestFrame(const cql::Frame& frame) {
     noteAuthResponse(frame);
   } else if (header.is(cql::Opcode::Startup)) {
     noteStartup(frame);
+  } else if (options_.capture_request_fields_ && current_request_ != nullptr &&
+             (header.is(cql::Opcode::Query) || header.is(cql::Opcode::Execute))) {
+    // The body was buffered for another reason; the fields are read from the whole of it.
+    cql::Buffer scratch;
+    cql::Bytes body;
+    if (plainBody(frame, scratch, body)) {
+      request_scanner_.start(header);
+      request_scanner_.feed(body);
+    }
   }
 
   // Development switch for the PLAN.md section 3 experiment: withhold one request and answer it
@@ -496,6 +535,9 @@ void Session::onResponseFrame(const cql::Frame& frame) {
     case cql::topology::Action::Pass:
       break;
     case cql::topology::Action::Replace:
+      if (current_response_ != nullptr) {
+        current_response_->topology_rewritten_ = true;
+      }
       // The tracker hands back an uncompressed body. If the original was compressed (v3/v4:
       // per frame), so is the replacement, where the codec can.
       if ((header.flags & cql::FrameFlags::Compression) != 0) {
@@ -506,13 +548,22 @@ void Session::onResponseFrame(const cql::Frame& frame) {
       }
       return;
     case cql::topology::Action::Drop:
+      // The client does not get this EVENT, so it is not reported as one.
+      current_response_ = nullptr;
       return;
     case cql::topology::Action::Fail:
       // The frame could not be inspected and must not reach the client as it is: it may name
       // nodes by addresses the client cannot reach, or nodes it is not meant to see. An EVENT is
       // dropped. A response is replaced by an error on its stream, which fails that one request
       // and leaves the connection and everything else on it alone.
-      if (!header.is(cql::Opcode::Event)) {
+      if (header.is(cql::Opcode::Event)) {
+        current_response_ = nullptr;
+      } else {
+        if (current_response_ != nullptr) {
+          // What the client gets is the error.
+          current_response_->result_kind_.reset();
+          current_response_->error_code_ = cql::ErrorCodes::ServerError;
+        }
         const LocalReply reply = makeError(
             header.version, header.stream, cql::ErrorCodes::ServerError,
             std::string("cql_proxy: a topology result could not be rewritten: ") + outcome.reason);
@@ -527,9 +578,8 @@ void Session::onResponseFrame(const cql::Frame& frame) {
   }
 }
 
-bool Session::plainMessage(const cql::Frame& frame, cql::Buffer& scratch,
-                           cql::Bytes& message) const {
-  cql::Bytes body = frame.body;
+bool Session::plainBody(const cql::Frame& frame, cql::Buffer& scratch, cql::Bytes& body) const {
+  body = frame.body;
   // Protocol v5 compresses whole segments, never single bodies, and the codec has already undone
   // that. The Java driver still sets the compression flag on its v5 frames; it means nothing
   // there.
@@ -539,8 +589,152 @@ bool Session::plainMessage(const cql::Frame& frame, cql::Buffer& scratch,
     }
     body = cql::Bytes(scratch);
   }
+  return true;
+}
+
+bool Session::plainMessage(const cql::Frame& frame, cql::Buffer& scratch,
+                           cql::Bytes& message) const {
+  cql::Bytes body;
   cql::BodyPrefix prefix;
-  return cql::parseBodyPrefix(frame.header, body, prefix, message);
+  return plainBody(frame, scratch, body) &&
+         cql::parseBodyPrefix(frame.header, body, prefix, message);
+}
+
+// ---- request records ----
+
+namespace {
+
+// A v3/v4 body that is compressed as a whole cannot be scanned as it streams by.
+bool bodyIsCompressed(const cql::FrameHeader& header) {
+  return (header.flags & cql::FrameFlags::Compression) != 0 && header.version < 5;
+}
+
+} // namespace
+
+void Session::openRequest(const cql::FrameHeader& header) {
+  current_request_ = nullptr;
+  request_scanner_.stop();
+  // Stream ids are reused, by some drivers for nearly every request. A request on a stream that
+  // still has one on record means the client gave up on the old one, or the response was lost.
+  RequestRecord* superseded = requests_.find(header.stream);
+  if (superseded != nullptr) {
+    if (current_response_ == superseded) {
+      current_response_ = nullptr;
+    }
+    completeRequest(*superseded, RequestOutcome::Superseded);
+    requests_.close(header.stream);
+  }
+  RequestRecord* record = requests_.open(header.stream);
+  if (record == nullptr) {
+    callbacks_.onRequestUntracked(header);
+    return;
+  }
+  record->version_ = header.version;
+  record->opcode_ = header.opcode;
+  record->request_bytes_ = cql::kFrameHeaderSize + uint64_t{header.length};
+  record->request_start_ = unit_start_[0];
+  current_request_ = record;
+  if (options_.capture_request_fields_ && !bodyIsCompressed(header)) {
+    request_scanner_.start(header);
+  }
+}
+
+void Session::endRequestFrame() {
+  if (!state_.v5_segments_) {
+    // Whatever follows in this call starts now. (Frames in a v5 segment share the segment's
+    // start.)
+    unit_start_[0] = now_;
+  }
+  if (current_request_ == nullptr) {
+    return;
+  }
+  RequestRecord& record = *current_request_;
+  current_request_ = nullptr;
+  record.request_end_ = now_;
+  record.request_complete_ = true;
+  record.consistency_ = request_scanner_.consistency();
+  if (record.opcode_ == static_cast<uint8_t>(cql::Opcode::Execute)) {
+    record.prepared_id_ = request_scanner_.preparedId();
+  }
+}
+
+void Session::beginResponse(const cql::FrameHeader& header) {
+  current_response_ = nullptr;
+  response_scanner_.stop();
+  if (header.is(cql::Opcode::Event) && header.version <= cql::kMaxVersion) {
+    // Pushed by the server: there is no request to match.
+    event_record_ = RequestRecord();
+    event_record_.stream_ = header.stream;
+    event_record_.version_ = header.version;
+    event_record_.opcode_ = header.opcode;
+    event_record_.response_opcode_ = header.opcode;
+    event_record_.response_bytes_ = cql::kFrameHeaderSize + uint64_t{header.length};
+    event_record_.request_start_ = unit_start_[1];
+    event_record_.response_start_ = unit_start_[1];
+    event_record_.response_started_ = true;
+    event_record_.outcome_ = RequestOutcome::Event;
+    current_response_ = &event_record_;
+    return;
+  }
+  RequestRecord* record = requests_.find(header.stream);
+  if (record == nullptr) {
+    callbacks_.onResponseUnmatched(header);
+    return;
+  }
+  record->response_opcode_ = header.opcode;
+  record->response_bytes_ = cql::kFrameHeaderSize + uint64_t{header.length};
+  record->response_start_ = unit_start_[1];
+  record->response_started_ = true;
+  current_response_ = record;
+  if (header.is(cql::Opcode::Result) && !bodyIsCompressed(header)) {
+    response_scanner_.start(header);
+  }
+}
+
+void Session::endResponseFrame() {
+  if (!state_.v5_segments_) {
+    unit_start_[1] = now_;
+  }
+  if (current_response_ == nullptr) {
+    return;
+  }
+  RequestRecord& record = *current_response_;
+  current_response_ = nullptr;
+  record.response_end_ = now_;
+  record.response_complete_ = true;
+  if (!record.result_kind_.has_value() && response_scanner_.resultKind().has_value()) {
+    record.result_kind_ = response_scanner_.resultKind();
+    if (*record.result_kind_ == cql::ResultKind::Prepared) {
+      record.prepared_id_ = response_scanner_.preparedId();
+    }
+  }
+  if (&record == &event_record_) {
+    callbacks_.onRequestComplete(record);
+    return;
+  }
+  completeRequest(record, RequestOutcome::Response);
+  requests_.close(record.stream_);
+}
+
+void Session::completeRequest(RequestRecord& record, RequestOutcome outcome) {
+  record.outcome_ = outcome;
+  callbacks_.onRequestComplete(record);
+}
+
+void Session::finish() {
+  current_request_ = nullptr;
+  current_response_ = nullptr;
+  RequestRecord record;
+  while (requests_.pop(record)) {
+    completeRequest(record, RequestOutcome::ConnectionClosed);
+  }
+}
+
+std::string Session::boundNode() const {
+  if (tracker_ == nullptr || !tracker_->localHostId().has_value()) {
+    return "";
+  }
+  return tracker_->localHostId()->toString();
 }
 
 void Session::noteAuthResponse(const cql::Frame& frame) {
@@ -557,10 +751,6 @@ void Session::noteAuthResponse(const cql::Frame& frame) {
 }
 
 void Session::noteStartup(const cql::Frame& frame) {
-  if (tracker_ == nullptr || options_.event_addresses_.has_value() ||
-      tracker_->pendingCount() > 0) {
-    return;
-  }
   cql::Buffer scratch;
   cql::Bytes message;
   cql::Startup startup;
@@ -569,8 +759,15 @@ void Session::noteStartup(const cql::Frame& frame) {
     return;
   }
   const auto driver_name = startup.option("DRIVER_NAME");
-  const cql::topology::EventAddressMode wanted =
-      eventAddressModeForDriver(driver_name.has_value() ? std::string(*driver_name) : "");
+  const auto driver_version = startup.option("DRIVER_VERSION");
+  state_.driver_name_ = driver_name.has_value() ? std::string(*driver_name) : "";
+  state_.driver_version_ = driver_version.has_value() ? std::string(*driver_version) : "";
+
+  if (tracker_ == nullptr || options_.event_addresses_.has_value() ||
+      tracker_->pendingCount() > 0) {
+    return;
+  }
+  const cql::topology::EventAddressMode wanted = eventAddressModeForDriver(state_.driver_name_);
   if (wanted != tracker_event_addresses_) {
     // The tracker takes its options when it is made, and has seen nothing yet.
     makeTracker(wanted);
@@ -588,6 +785,9 @@ void Session::noteError(const cql::Frame& frame) {
       code = value;
     }
   }
+  if (current_response_ != nullptr && code != -1) {
+    current_response_->error_code_ = code;
+  }
   callbacks_.onErrorResponse(frame.header, code);
   if (code == cql::ErrorCodes::BadCredentials && !state_.ready_) {
     claimed_role_.clear();
@@ -602,7 +802,22 @@ void Session::noteResult(const cql::Frame& frame) {
     return;
   }
   cql::Reader reader(message);
-  if (reader.i32() != cql::ResultKind::SetKeyspace) {
+  const int32_t kind = reader.i32();
+  if (!reader.ok()) {
+    return;
+  }
+  if (current_response_ != nullptr) {
+    current_response_->result_kind_ = kind;
+  }
+  if (kind == cql::ResultKind::Prepared) {
+    const cql::Bytes id = reader.shortBytes();
+    if (reader.ok() && current_response_ != nullptr) {
+      current_response_->prepared_id_.assign(reinterpret_cast<const char*>(id.data()),
+                                             std::min(id.size(), FieldScanner::MaxPreparedIdSize));
+    }
+    return;
+  }
+  if (kind != cql::ResultKind::SetKeyspace) {
     return;
   }
   // PLAN.md section 5.3: the keyspace in use comes from the server's answer, not from the USE
@@ -667,6 +882,24 @@ void Session::rejectRequest(const cql::FrameHeader& request, int32_t code,
   local_replies_.push_back(makeError(request.version, request.stream, code, message));
   if (tracker_ != nullptr) {
     tracker_->forget(request.stream);
+  }
+  if (current_request_ != nullptr && current_request_->stream_ == request.stream) {
+    // The request ends here: the reply is the filter's, written now or at the next boundary of
+    // the server's stream.
+    RequestRecord& record = *current_request_;
+    current_request_ = nullptr;
+    record.request_end_ = now_;
+    record.request_complete_ = true;
+    record.consistency_ = request_scanner_.consistency();
+    record.response_start_ = now_;
+    record.response_end_ = now_;
+    record.response_started_ = true;
+    record.response_complete_ = true;
+    record.response_opcode_ = static_cast<uint8_t>(cql::Opcode::Error);
+    record.response_bytes_ = cql::kFrameHeaderSize + local_replies_.back().body_.size();
+    record.error_code_ = code;
+    completeRequest(record, RequestOutcome::LocalReply);
+    requests_.close(request.stream);
   }
   callbacks_.onLocalReply(request, code);
 }

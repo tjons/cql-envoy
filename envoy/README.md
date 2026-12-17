@@ -2,8 +2,9 @@
 
 The filter of PLAN.md §3: a non-terminal `Network::Filter` (read and write) named
 `envoy.filters.network.cql_proxy`, placed in front of `envoy.filters.network.tcp_proxy`. It
-decodes both directions with `codec/`, keeps per-connection state, emits stats and, in mirrored
-mode, rewrites the cluster topology drivers discover with `topology/` (PLAN.md §4.4, §4.5).
+decodes both directions with `codec/`, keeps per-connection state, emits stats, latency
+histograms and a per-request access log (PLAN.md §6.2) and, in mirrored mode, rewrites the
+cluster topology drivers discover with `topology/` (PLAN.md §4.4, §4.5).
 
 Nothing in this directory is posted upstream.
 
@@ -12,19 +13,24 @@ Nothing in this directory is posted upstream.
 There is no Envoy build on the dev machine; Envoy is read at
 `3509bdc5a7285b6c74948699fdec1c43e39d3bb6` and compiled on the build VM.
 
-- **The first skeleton** (observe, stats, the §3 experiment) built and passed on the VM unchanged.
-- **Everything since then** (topology wiring, the codec's stream offsets, LZ4 on the write side)
-  has not been compiled against Envoy yet. Locally, with clang 18 and libc++:
-  - `cql_session.{h,cc}`, `cql_topology_config.{h,cc}` and `test/cql_test_utils.{h,cc}` use no
-    Envoy type and compile with Envoy's warning flags.
-  - `cql_filter.cc` compiles against hand-written stand-ins for the Envoy types it uses.
-  - `test/cql_topology_test.cc` uses only a small part of googletest and the filter harness, so
-    it runs locally against those stand-ins: all 13 tests pass.
-  - The 205 fixture connections of every capture set that names its hosts were replayed through
-    the filter in mirrored mode in six chunkings: every advertised address and port is the
-    node's configured one, the hidden node never appears, requests are untouched.
-  - The config factory, the proto, the BUILD files, `config_test.cc`, the changes to
-    `cql_filter_test.cc` and the integration tests are unverified.
+- **The skeleton and topology rewriting** (commit `d24994e`) built on the VM and passed there:
+  114 tests in six targets, the contrib binary, `--mode validate` on `examples/envoy.yaml`.
+- **Observability** (request records, latency histograms, the new stats, the access log,
+  connection metadata) has not been compiled against Envoy yet. Locally, with clang 18 and
+  libc++:
+  - `cql_requests.{h,cc}`, `cql_session.{h,cc}`, `cql_topology_config.{h,cc}` and
+    `test/cql_test_utils.{h,cc}` use no Envoy type and compile with Envoy's warning flags.
+  - `cql_filter.cc` and `cql_access_log.cc` compile against hand-written stand-ins for the Envoy
+    types they use.
+  - `test/cql_requests_test.cc` and `test/cql_topology_test.cc` use only a small part of
+    googletest and the filter harness, so they run locally against those stand-ins: 16 and 13
+    tests pass. The stand-in access logger calls the real command parser but not Envoy's
+    formatter.
+  - The fixture replays still pass with records switched on: 212 connections observed and
+    rebuilt, 205 replayed in mirrored mode.
+  - The config factory, the proto, the BUILD files, `cql_access_log_test.cc`,
+    `cql_access_log_integration_test.cc`, the Envoy side of `cql_filter_harness.h` and the
+    additions to `config_test.cc` are unverified.
 
 ## Layout
 
@@ -34,9 +40,11 @@ This directory mirrors the Envoy tree; `overlay.sh` copies it into a checkout.
 |---|---|
 | `overlay.sh` | Installs everything into an Envoy checkout |
 | `api/contrib/envoy/extensions/filters/network/cql_proxy/v3alpha/` | Config proto and its BUILD |
+| `contrib/cql_proxy/filters/network/source/cql_requests.{h,cc}` | The record of a request, the table of those in flight, the scanner for fields in streamed bodies; Envoy-independent |
 | `contrib/cql_proxy/filters/network/source/cql_session.{h,cc}` | Protocol state of one connection; Envoy-independent |
 | `contrib/cql_proxy/filters/network/source/cql_topology_config.{h,cc}` | Checks a topology and builds the rewriter's snapshot; the only code that knows the snapshot API |
-| `contrib/cql_proxy/filters/network/source/cql_filter.{h,cc}` | The filter: buffers, callbacks, stats, logs |
+| `contrib/cql_proxy/filters/network/source/cql_access_log.{h,cc}` | The `%CQL_...%` access log commands |
+| `contrib/cql_proxy/filters/network/source/cql_filter.{h,cc}` | The filter: buffers, callbacks, stats, access log entries, metadata |
 | `contrib/cql_proxy/filters/network/source/config.{h,cc}` | Factory, registration, the registry of shared topology states |
 | `contrib/cql_proxy/filters/network/test/` | Unit, config and integration tests |
 | `third_party/cql/BUILD` | Bazel targets for `codec/`, `topology/`, `analyzer/` (sources copied in by the overlay) |
@@ -93,10 +101,10 @@ envoy-build run 'bazel build //third_party/cql/...'
 envoy-build run 'bazel build //contrib/cql_proxy/filters/network/source:config'
 
 # 3. unit and config tests
-envoy-build run 'bazel test --test_output=errors //contrib/cql_proxy/filters/network/test:cql_topology_test //contrib/cql_proxy/filters/network/test:cql_filter_test //contrib/cql_proxy/filters/network/test:config_test'
+envoy-build run 'bazel test --test_output=errors //contrib/cql_proxy/filters/network/test:cql_requests_test //contrib/cql_proxy/filters/network/test:cql_access_log_test //contrib/cql_proxy/filters/network/test:cql_topology_test //contrib/cql_proxy/filters/network/test:cql_filter_test //contrib/cql_proxy/filters/network/test:config_test'
 
-# 4. integration tests: pass-through, the §3 experiment, mirrored mode
-envoy-build run 'bazel test --test_output=errors //contrib/cql_proxy/filters/network/test:cql_integration_test //contrib/cql_proxy/filters/network/test:cql_reject_integration_test //contrib/cql_proxy/filters/network/test:cql_topology_integration_test'
+# 4. integration tests: pass-through, the §3 experiment, mirrored mode, the access log
+envoy-build run 'bazel test --test_output=errors //contrib/cql_proxy/filters/network/test:cql_integration_test //contrib/cql_proxy/filters/network/test:cql_reject_integration_test //contrib/cql_proxy/filters/network/test:cql_topology_integration_test //contrib/cql_proxy/filters/network/test:cql_access_log_integration_test'
 
 # 5. the contrib binary; then check envoy/examples/envoy.yaml with it (--mode validate)
 envoy-build run 'bazel build //contrib/exe:envoy-static'
@@ -220,7 +228,8 @@ returns `StopIteration`.
 
 **State per connection** (`ConnectionState`): protocol version, v5 segments, compression,
 `ready`, the role from the SASL PLAIN token (set only when `AUTH_SUCCESS` arrives), the keyspace
-from `Set_keyspace` results. Not yet published as filter state or dynamic metadata.
+from `Set_keyspace` results, `DRIVER_NAME` and `DRIVER_VERSION` of `STARTUP`. Published as
+dynamic metadata (see Observability).
 
 **Decoding errors close the connection** (`NoFlush`, detail `cql_proxy_decode_error`). Version
 probes above v5 are forwarded (PLAN §3).
@@ -251,20 +260,88 @@ Still open from the first write-up:
   below the 256 MiB default.
 - **Re-segmented v5 requests** have only been checked against a fake upstream.
 
-## Seams for what comes next
+## Observability
 
-Observability is next. Places that are already there:
+The docs page has the full list of stats, access log commands and metadata keys. What is behind
+them:
 
-- `SessionCallbacks::onRequestFrame()` / `onResponseFrame()` fire once per frame header with the
-  stream id and opcode. A per-request record keyed by stream id, opened in the first and closed
-  in the second, gives latency per request and per opcode without touching the session.
-  `EVENT` frames (stream -1) have no request.
-- The codec's `framePosition()` gives the byte range of each frame for per-request byte counts.
-- `ConnectionState` already has the role and keyspace for access-log fields;
-  `onErrorResponse()` has the error code; `onLocalReply()` marks requests the filter answered.
-- `CqlFilter::resolveUpstream()` is where the upstream host first becomes known.
-- Statement-level fields (operation, table) need the analyzer on `QUERY` / `PREPARE`, which is the
-  suspended part; the hook is `Session::analyzeStatement()`.
+**A record per request** (`RequestRecord` in `cql_requests.h`), kept by the session in a table
+keyed by stream id. It is opened when the request's header is decoded and closed when the last
+byte of the response frame is, and holds: opcode, version, sizes of both frames, four times,
+the response opcode, result kind or error code, consistency level (`QUERY`, `EXECUTE`), prepared
+id (`EXECUTE`, and the one a `PREPARE` returned), whether topology rewriting replaced the
+response, and how it ended (`response`, `local_reply`, `superseded`, `connection_closed`).
+
+- Drivers reuse stream ids. A request on an id that still has a record closes that record first
+  (`superseded`, counted).
+- `EVENT` frames have no request; each gets a record of its own, outcome `event`.
+- When the connection closes, what is still open is closed as `connection_closed` (counted in
+  `request_unanswered`). The filter is a `Network::ConnectionCallbacks` for that.
+- The table holds at most `max_tracked_requests` records (1024 by default; the protocol allows
+  32768 in flight). Beyond that a request is forwarded without a record: no latency sample, no
+  log entry, `request_untracked` counts it and `response_unmatched` its response.
+
+**Fields from streamed bodies.** Most bodies are never buffered, so `FieldScanner` follows the
+few length fields in front of what is wanted as the bytes pass and copies nothing else: the
+result kind (behind tracing id, warnings and custom payload), the prepared id of a `Prepared`
+result, and, only when an access log is configured, the consistency level and prepared id of
+`QUERY` and `EXECUTE`. A `BATCH` has its consistency level behind all its statements; it is not
+read. A v3/v4 body that is compressed as a whole is not read either (v5 compresses segments, so
+there it works).
+
+**Time.** One reading of the monotonic clock per `onData()` / `onWrite()`; every frame in that
+buffer gets it. A frame's start is the buffer that brought its first byte (v5: the first byte of
+its segment, because a frame is only seen once its segment is complete and verified).
+
+- `request_time` / `%CQL_DURATION%`: first request byte to last response byte.
+- `request_upstream_time` / `%CQL_UPSTREAM_DURATION%`: request handed on to `tcp_proxy`, to
+  first response byte.
+
+Both are what the filter sees. Neither includes the time bytes spend in socket buffers, in the
+kernel, or waiting for the worker's event loop before `onData()`, and the response's time in the
+downstream write buffer after `onWrite()`. So the filter cannot measure "proxy overhead": the
+difference of the two numbers is how long request and response took to arrive, not what Envoy
+added. That needs a client-side measurement next to these.
+
+**Access log.** `access_log` on the filter takes ordinary Envoy access loggers. They are built by
+`AccessLog::AccessLogFactory::fromProto()` with a `Formatter::CommandParser` of ours added,
+and the request is handed to the formatter as the `Formatter::Context` extension. This is what
+`dns_filter` does for its queries. Alternatives that were read and not taken:
+
+- `generic_proxy` has an access log with its own formatter context type, tied to its codec
+  framework; using it means being a `generic_proxy` codec, not a filter in front of `tcp_proxy`.
+- `postgres_proxy`, `mongo_proxy`, `mysql_proxy`: no per-request access log. They publish dynamic
+  metadata for `tcp_proxy`'s log, which has one entry per connection. Mongo has a private
+  file log of its own format; Redis has none.
+- Per-request dynamic metadata plus `%DYNAMIC_METADATA%` would overwrite itself with pipelined
+  requests and still give one entry per connection.
+
+Envoy's own commands work in the same format and describe the connection (its `StreamInfo` is
+passed): `%UPSTREAM_HOST%`, `%DOWNSTREAM_REMOTE_ADDRESS%`, `%DOWNSTREAM_PEER_URI_SAN%`. A
+logger's `filter` therefore sees the connection too, which is why selection (`errors_only`,
+`min_duration`, `sample_one_in`) is in `access_log_options`. Statement text, bound values,
+passwords and tokens are not reachable from a format: no command reads them.
+
+Cost: without `access_log`, nothing is formatted and requests are not scanned; what remains is
+one clock reading per buffer, one map insert and erase per request and two histogram samples.
+With it, add a scan of each `QUERY`/`EXECUTE` up to its consistency level and the formatting and
+write of an entry, which dominates.
+
+**Connection-level fields** go to `tcp_proxy`'s entry, not to a second connection log: the
+filter sets dynamic metadata `envoy.filters.network.cql_proxy` (role, keyspace, driver name and
+version, protocol version, compression, node, requests, requests_failed) at `STARTUP` accepted,
+at `AUTH_SUCCESS` and at close. `%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:role)%` in
+`tcp_proxy`'s format reads it.
+
+**Tracing** is not implemented. A span per request needs a tracer in the filter's configuration
+(network filters have no tracing config to inherit, unlike HTTP) and something to join: the only
+place trace context could travel to Cassandra is the frame's custom payload, which Cassandra
+ignores without a custom `QueryHandler`, and drivers do not send a parent context either. A
+span would be a second copy of the access log entry. If it is wanted later, `openRequest()` and
+`completeRequest()` in the session are where a span starts and ends.
+
+**Not there:** statement-level fields (operation, table). They need the analyzer on `QUERY` /
+`PREPARE`, which is the suspended part; the hook is `Session::analyzeStatement()`.
 
 ## Things to know
 

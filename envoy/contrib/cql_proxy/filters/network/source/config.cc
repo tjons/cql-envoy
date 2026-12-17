@@ -1,5 +1,6 @@
 #include "contrib/cql_proxy/filters/network/source/config.h"
 
+#include <chrono>
 #include <memory>
 #include <string>
 #include <utility>
@@ -8,8 +9,10 @@
 #include "envoy/registry/registry.h"
 #include "envoy/singleton/manager.h"
 
+#include "source/common/access_log/access_log_impl.h"
 #include "source/common/protobuf/utility.h"
 
+#include "contrib/cql_proxy/filters/network/source/cql_access_log.h"
 #include "contrib/cql_proxy/filters/network/source/cql_filter.h"
 #include "contrib/cql_proxy/filters/network/source/cql_topology_config.h"
 
@@ -64,6 +67,24 @@ absl::StatusOr<Network::FilterFactoryCb> CqlProxyConfigFactory::createFilterFact
   options.session_.reject_query_substring_ = experimental.reject_query_substring();
   options.session_.rebuild_requests_ = experimental.rebuild_requests();
   options.session_.rebuild_responses_ = experimental.rebuild_responses();
+  options.session_.max_tracked_requests_ =
+      PROTOBUF_GET_WRAPPED_OR_DEFAULT(proto_config, max_tracked_requests, 1024);
+
+  // Per-request access logs. Each logger gets the parser for the %CQL_...% commands; whatever
+  // that parser does not know is left to Envoy's own commands.
+  for (const auto& log_config : proto_config.access_log()) {
+    std::vector<Formatter::CommandParserPtr> command_parsers;
+    command_parsers.push_back(createCqlCommandParser());
+    options.access_logs_.push_back(
+        AccessLog::AccessLogFactory::fromProto(log_config, context, std::move(command_parsers)));
+  }
+  // The consistency level and the prepared id are read from requests only for a log.
+  options.session_.capture_request_fields_ = !options.access_logs_.empty();
+  const auto& log_options = proto_config.access_log_options();
+  options.log_errors_only_ = log_options.errors_only();
+  options.log_min_duration_ =
+      std::chrono::milliseconds(PROTOBUF_GET_MS_OR_DEFAULT(log_options, min_duration, 0));
+  options.log_sample_one_in_ = log_options.sample_one_in();
   // EXTENSION POINT (authorization): create the cql::analyzer::StatementCache (one per upstream
   // cluster) and put it in options.session_.statement_cache_.
 
@@ -131,8 +152,8 @@ absl::StatusOr<Network::FilterFactoryCb> CqlProxyConfigFactory::createFilterFact
     return absl::InvalidArgumentError("cql_proxy: topology: this mode is not implemented yet");
   }
 
-  CqlFilterConfigSharedPtr filter_config =
-      std::make_shared<CqlFilterConfig>(options, context.scope());
+  CqlFilterConfigSharedPtr filter_config = std::make_shared<CqlFilterConfig>(
+      options, context.scope(), context.serverFactoryContext().timeSource());
   return [filter_config](Network::FilterManager& filter_manager) -> void {
     filter_manager.addFilter(std::make_shared<CqlFilter>(filter_config));
   };
