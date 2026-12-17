@@ -14,6 +14,8 @@ namespace CqlProxy {
 namespace {
 
 constexpr absl::string_view DecodeErrorDetails = "cql_proxy_decode_error";
+constexpr absl::string_view TopologyOverflowDetails = "cql_proxy_topology_overflow";
+constexpr absl::string_view TopologyUnownedDetails = "cql_proxy_topology_unowned";
 
 } // namespace
 
@@ -26,11 +28,46 @@ CqlFilter::CqlFilter(CqlFilterConfigSharedPtr config)
 CqlFilter::~CqlFilter() {
   if (connected_) {
     config_->stats().cx_active_.dec();
+    if (session_.legacyPeersOnly()) {
+      // PLAN.md section 4.5: a client that learns addresses but no ports.
+      config_->stats().topology_legacy_peers_only_.inc();
+      if (session_.legacyClientMissesNodes()) {
+        config_->stats().topology_legacy_peers_unreachable_.inc();
+      }
+    }
+  }
+}
+
+void CqlFilter::resolveUpstream() {
+  if (upstream_resolved_ || config_->topologyState() == nullptr) {
+    return;
+  }
+  // Which node is this connection bound to? tcp_proxy records the host it connected to before
+  // it lets the first byte through. That is the node that was reached, whichever listener the
+  // client used: on a node's own listener the cluster has one host, on the contact address it
+  // is the one the load balancer picked.
+  const Upstream::HostDescriptionConstSharedPtr host = read_callbacks_->upstreamHost();
+  if (host == nullptr) {
+    return;
+  }
+  upstream_resolved_ = true;
+  const Network::Address::InstanceConstSharedPtr address = host->address();
+  if (address != nullptr && address->ip() != nullptr) {
+    session_.setUpstreamAddress(address->ip()->addressAsString(), address->ip()->port());
   }
 }
 
 Network::FilterStatus CqlFilter::onNewConnection() {
   connected_ = true;
+  if (config_->topologyState() != nullptr) {
+    // The address the client connected to. If it is the advertised endpoint of a node, the
+    // client asked for that node. The upstream host, once known, has the last word.
+    const Network::Address::InstanceConstSharedPtr& local =
+        read_callbacks_->connection().connectionInfoProvider().localAddress();
+    if (local != nullptr && local->ip() != nullptr) {
+      session_.setDownstreamLocalAddress(local->ip()->addressAsString(), local->ip()->port());
+    }
+  }
   config_->stats().cx_total_.inc();
   config_->stats().cx_active_.inc();
   return Network::FilterStatus::Continue;
@@ -58,10 +95,11 @@ Network::FilterStatus CqlFilter::onData(Buffer::Instance& data, bool end_stream)
     data.drain(data.length());
     return Network::FilterStatus::StopIteration;
   }
+  resolveUpstream();
   if (!decode(cql::Direction::Request, data)) {
     // Nothing of this buffer is forwarded, not even the frames in front of the bad one.
     data.drain(data.length());
-    onDecodeError();
+    onSessionFailure();
     return Network::FilterStatus::StopIteration;
   }
   if (!session_.ownsRequests()) {
@@ -85,10 +123,39 @@ Network::FilterStatus CqlFilter::onWrite(Buffer::Instance& data, bool end_stream
     data.drain(data.length());
     return Network::FilterStatus::StopIteration;
   }
-  if (!decode(cql::Direction::Response, data)) {
+  resolveUpstream();
+
+  // Bytes at the front of `data` that go out as they are although the rest of it is owned.
+  Buffer::OwnedImpl untouched;
+  bool ok = true;
+  if (session_.beginResponseData() == Session::ResponseMode::Align) {
+    // The response stream has to become owned, but the frame or segment in flight has partly
+    // been forwarded already. Its remainder still passes through; ownership starts behind it.
+    uint64_t passed = 0;
+    bool aligned = false;
+    for (const Buffer::RawSlice& slice : data.getRawSlices()) {
+      const cql::Bytes bytes(static_cast<const uint8_t*>(slice.mem_), slice.len_);
+      if (aligned) {
+        ok = session_.onResponseData(bytes);
+      } else {
+        passed += session_.alignResponseData(bytes, aligned);
+        ok = session_.failure() == SessionFailure::None;
+      }
+      if (!ok) {
+        break;
+      }
+    }
+    if (ok && aligned) {
+      // Whole slices move without a copy. What is left in `data` has been decoded as owned.
+      untouched.move(data, passed);
+    }
+  } else {
+    ok = decode(cql::Direction::Response, data);
+  }
+  if (!ok) {
     // tcp_proxy asserts that a write leaves the buffer empty, so it is drained here too.
     data.drain(data.length());
-    onDecodeError();
+    onSessionFailure();
     return Network::FilterStatus::StopIteration;
   }
 
@@ -97,23 +164,30 @@ Network::FilterStatus CqlFilter::onWrite(Buffer::Instance& data, bool end_stream
     forwardRequests(false);
   }
 
-  // Local replies that could not go out earlier, because the server's stream was in the middle
-  // of a frame or segment, go out behind the first buffer that ends on a boundary.
   cql::Buffer replies;
-  const bool have_replies = session_.takeLocalReplies(replies);
-
   if (!session_.ownsResponses()) {
-    if (have_replies) {
-      data.add(replies.data(), replies.size());
+    // Local replies that could not go out earlier, because the server's stream was in the
+    // middle of a frame or segment, go in at the last boundary this buffer contains. The
+    // server's bytes on both sides of it are not copied.
+    uint64_t offset = 0;
+    if (session_.takeLocalRepliesInBuffer(replies, offset)) {
+      Buffer::OwnedImpl spliced;
+      spliced.move(data, offset);
+      spliced.add(replies.data(), replies.size());
+      spliced.move(data);
+      data.move(spliced);
     }
     return Network::FilterStatus::Continue;
   }
+  // In an owned stream they follow what the session wrote, if that ends on a boundary.
+  const bool have_replies = session_.takeLocalReplies(replies);
 
   // The session owns the response stream: `data` is replaced by what the session wrote, which
   // is where a rewritten RESULT or EVENT takes the place of the original.
+  config_->stats().response_buffers_owned_.inc();
   data.drain(data.length());
   cql::Buffer& output = session_.responseOutput();
-  Buffer::OwnedImpl rebuilt;
+  Buffer::OwnedImpl& rebuilt = untouched;
   if (!output.empty()) {
     rebuilt.add(output.data(), output.size());
     output.clear();
@@ -152,19 +226,35 @@ void CqlFilter::sendLocalReplies() {
   write_callbacks_->injectWriteDataToFilterChain(buffer, false);
 }
 
-void CqlFilter::onDecodeError() {
+void CqlFilter::onSessionFailure() {
   failed_ = true;
-  const bool request = session_.errorDirection() == cql::Direction::Request;
-  config_->stats().decoder_error_.inc();
-  if (request) {
-    config_->stats().decoder_error_request_.inc();
-  } else {
-    config_->stats().decoder_error_response_.inc();
+  CqlProxyStats& stats = config_->stats();
+  absl::string_view details = DecodeErrorDetails;
+  switch (session_.failure()) {
+  case SessionFailure::TopologyOverflow:
+    stats.topology_request_overflow_.inc();
+    details = TopologyOverflowDetails;
+    break;
+  case SessionFailure::TopologyUnowned:
+    stats.topology_rewrite_failed_.inc();
+    details = TopologyUnownedDetails;
+    break;
+  case SessionFailure::None:
+  case SessionFailure::Decode:
+    stats.decoder_error_.inc();
+    if (session_.errorDirection() == cql::Direction::Request) {
+      stats.decoder_error_request_.inc();
+    } else {
+      stats.decoder_error_response_.inc();
+    }
+    break;
   }
   Network::Connection& connection = read_callbacks_->connection();
-  ENVOY_CONN_LOG(debug, "cql_proxy: closing the connection, the {} stream cannot be decoded: {}",
-                 connection, request ? "request" : "response", session_.error().message);
-  connection.streamInfo().setConnectionTerminationDetails(DecodeErrorDetails);
+  ENVOY_CONN_LOG(debug, "cql_proxy: closing the connection ({}), {} stream: {}", connection,
+                 details,
+                 session_.errorDirection() == cql::Direction::Request ? "request" : "response",
+                 session_.error().message);
+  connection.streamInfo().setConnectionTerminationDetails(details);
   connection.close(Network::ConnectionCloseType::NoFlush);
 }
 
@@ -335,6 +425,49 @@ void CqlFilter::onLocalReply(const cql::FrameHeader& request, int32_t error_code
   config_->stats().local_reply_total_.inc();
   ENVOY_CONN_LOG(debug, "cql_proxy: answering stream {} locally with error {:#06x}",
                  read_callbacks_->connection(), request.stream, error_code);
+}
+
+void CqlFilter::onTopologyOutcome(const cql::FrameHeader& header,
+                                  const cql::topology::Outcome& outcome) {
+  CqlProxyStats& stats = config_->stats();
+  const bool event = header.is(cql::Opcode::Event);
+  switch (outcome.action) {
+  case cql::topology::Action::Pass:
+    break;
+  case cql::topology::Action::Replace:
+    if (event) {
+      stats.topology_events_rewritten_.inc();
+    } else {
+      stats.topology_results_rewritten_.inc();
+    }
+    break;
+  case cql::topology::Action::Drop:
+    stats.topology_events_dropped_.inc();
+    ENVOY_CONN_LOG(debug, "cql_proxy: dropped an event: {}", read_callbacks_->connection(),
+                   outcome.reason);
+    break;
+  case cql::topology::Action::Fail:
+    stats.topology_rewrite_failed_.inc();
+    ENVOY_CONN_LOG(debug, "cql_proxy: stream {}: a topology {} could not be rewritten: {}",
+                   read_callbacks_->connection(), header.stream, event ? "event" : "result",
+                   outcome.reason);
+    break;
+  }
+  if (outcome.rows_dropped_hidden > 0) {
+    stats.topology_rows_dropped_hidden_.add(outcome.rows_dropped_hidden);
+  }
+  if (outcome.rows_dropped_unknown > 0) {
+    stats.topology_rows_dropped_unknown_.add(outcome.rows_dropped_unknown);
+  }
+  if (outcome.port_not_conveyed) {
+    stats.topology_port_not_conveyed_.inc();
+  }
+  if (outcome.local_unmapped) {
+    stats.topology_local_unmapped_.inc();
+  }
+  if (outcome.unfiltered) {
+    stats.topology_unfiltered_.inc();
+  }
 }
 
 void CqlFilter::onStatementAnalyzed(const cql::FrameHeader& request,

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -63,6 +64,10 @@ public:
   virtual void onSegment(cql::Direction direction, uint32_t frames) PURE;
   // The request was not forwarded; an ERROR with `error_code` was queued for the client.
   virtual void onLocalReply(const cql::FrameHeader& request, int32_t error_code) PURE;
+  // Topology rewriting looked at a RESULT or EVENT from the server; outcome.action says what
+  // became of the frame.
+  virtual void onTopologyOutcome(const cql::FrameHeader& header,
+                                 const cql::topology::Outcome& outcome) PURE;
   // Extension point (authorization): the statement of a QUERY or PREPARE was analyzed.
   virtual void onStatementAnalyzed(const cql::FrameHeader& request,
                                    const cql::analyzer::Analysis& analysis) PURE;
@@ -78,12 +83,39 @@ struct SessionOptions {
   // Development switch: answer a QUERY whose text contains this string with Unauthorized instead
   // of forwarding it. Implies rebuild_requests_.
   std::string reject_query_substring_;
-  // Extension point (topology rewriting, PLAN.md section 4.5). Null: disabled. Nothing creates
-  // one yet. Implies rebuild_requests_ and rebuild_responses_.
+  // Topology rewriting for mirrored mode (PLAN.md sections 4.4 and 4.5). Null: disabled. The
+  // state is shared by every connection that uses the same topology configuration.
   std::shared_ptr<cql::topology::TopologyState> topology_state_;
+  // Which addresses TOPOLOGY_CHANGE and STATUS_CHANGE events carry. Unset: decided for each
+  // connection from the DRIVER_NAME of its STARTUP, see eventAddressModeForDriver().
+  std::optional<cql::topology::EventAddressMode> event_addresses_;
   // Extension point (authorization, PLAN.md sections 4.2 and 5). Null: disabled. Nothing
   // creates one yet.
   std::shared_ptr<cql::analyzer::StatementCache> statement_cache_;
+};
+
+/**
+ * How events have to name nodes for the driver that sent this DRIVER_NAME in its STARTUP. Most
+ * drivers match an event against the native address and port they read from system.peers_v2,
+ * which mirrored mode rewrites, so events are rewritten the same way. gocql matches events by IP
+ * address against `peer` / `broadcast_address`, which are not rewritten, so it needs the address
+ * Cassandra sent (PLAN.md section 4.5).
+ */
+cql::topology::EventAddressMode eventAddressModeForDriver(const std::string& driver_name);
+
+/**
+ * Why a session stopped. Anything but None means the connection has to be closed.
+ */
+enum class SessionFailure {
+  None,
+  // A stream could not be decoded.
+  Decode,
+  // More topology requests were in flight than the tracker follows. Their results could not be
+  // rewritten, and they must not reach the client as they are.
+  TopologyOverflow,
+  // A frame that topology rewriting has to see whole arrived while the response stream was not
+  // owned. This is a bug in the ownership rules, not something a peer can cause.
+  TopologyUnowned,
 };
 
 /**
@@ -97,6 +129,11 @@ public:
   void addChunk(cql::Bytes chunk, cql::Framing framing);
   // A complete frame. `header.length` is ignored; the size of `body` is written.
   void addFrame(const cql::FrameHeader& header, cql::Bytes body, cql::Framing framing);
+  // A complete frame whose body is not compressed, for a connection that negotiated
+  // `compression`. In protocol v3/v4 the body is compressed again if the codec can and it helps;
+  // in v5, where segments are compressed, this is addFrame().
+  void addPlainFrame(const cql::FrameHeader& header, cql::Bytes plain_body, cql::Framing framing,
+                     cql::Compression compression);
   // The sender's segment ended. Returns false if what was collected for it cannot be written as
   // one segment of this kind.
   bool endSegment(bool self_contained, cql::Framing framing);
@@ -131,20 +168,70 @@ public:
   bool onResponseData(cql::Bytes data);
 
   // True if the filter must not let the received buffers pass and has to forward
-  // requestOutput() (responseOutput()) instead.
+  // requestOutput() (responseOutput()) instead. Requests are owned for the whole connection or
+  // not at all. Responses are owned only while something may have to be replaced; see
+  // beginResponseData().
   bool ownsRequests() const { return owns_requests_; }
-  bool ownsResponses() const { return owns_responses_; }
+  bool ownsResponses() const { return responses_owned_; }
   cql::Buffer& requestOutput() { return request_out_.output(); }
   cql::Buffer& responseOutput() { return response_out_.output(); }
+
+  enum class ResponseMode {
+    // The buffer passes through untouched.
+    Observe,
+    // The buffer is replaced by responseOutput().
+    Owned,
+    // The response stream has to become owned, but the server is in the middle of a frame or
+    // segment that has partly gone out untouched. Feed the buffer through
+    // alignResponseData() first.
+    Align,
+  };
+  // Decides how the next bytes from the server are handled. Call it before each buffer.
+  //
+  // The response stream is owned while a topology request awaits its result, and from the
+  // moment the client has sent REGISTER (an EVENT may then arrive at any time). Otherwise it is
+  // observed. Ownership can only change between two frames (v5: segments).
+  ResponseMode beginResponseData();
+  // For ResponseMode::Align: decodes `data`. Up to the end of the frame or segment in flight
+  // the stream is still observed; if that end lies in `data`, `aligned` is set, the stream is
+  // owned from there, and the rest of `data` has been decoded as owned. Returns how many bytes
+  // at the front of `data` pass through untouched (all of them if `aligned` stays false).
+  // Check failure() afterwards.
+  size_t alignResponseData(cql::Bytes data, bool& aligned);
+
+  // Which node is this connection bound to? With topology rewriting, system.local has to carry
+  // that node's advertised endpoint. Three sources, in this order:
+  //   1. the address of the upstream host tcp_proxy connected to, if a listed node has it as its
+  //      native address: it is the node that was reached;
+  //   2. the local address of the downstream connection, if it is a node's advertised endpoint:
+  //      the client asked for that node, and the listener routes to it;
+  //   3. the first system.local row with a host_id (the tracker learns it by itself).
+  void setUpstreamAddress(const std::string& address, uint32_t port);
+  void setDownstreamLocalAddress(const std::string& address, uint32_t port);
+  // True if the client read system.peers and never system.peers_v2 (the Node driver). That
+  // table has no port column, so such a client dials every node on the port it was configured
+  // with.
+  bool legacyPeersOnly() const {
+    return tracker_ != nullptr && tracker_->sawLegacyPeers() && !tracker_->sawPeersV2();
+  }
+  // True if this is such a client and some node is advertised on another port than the contact
+  // port: it cannot reach that node.
+  bool legacyClientMissesNodes() const;
 
   // Appends the queued local replies to `out`, framed for the client, and returns true. Returns
   // false and leaves them queued if there are none or if the response stream is in the middle of
   // a frame or segment, where nothing can be inserted.
   bool takeLocalReplies(cql::Buffer& out);
+  // The same for a buffer from the server that is passing through: the replies can go in at the
+  // last frame boundary (v5: segment boundary) inside the buffers decoded since
+  // beginResponseData(). `offset` is where, counted from the first byte decoded since then.
+  // Returns false if there are no replies or no boundary in those bytes.
+  bool takeLocalRepliesInBuffer(cql::Buffer& out, uint64_t& offset);
   size_t pendingLocalReplies() const { return local_replies_.size(); }
 
   const ConnectionState& state() const { return state_; }
   const cql::Status& error() const { return error_; }
+  SessionFailure failure() const { return failure_; }
   // Direction that failed. Meaningful only after a decode call returned false.
   cql::Direction errorDirection() const { return error_direction_; }
 
@@ -172,7 +259,7 @@ private:
 
   bool isRequest(cql::Direction direction) const { return direction == cql::Direction::Request; }
   bool owns(cql::Direction direction) const {
-    return isRequest(direction) ? owns_requests_ : owns_responses_;
+    return isRequest(direction) ? owns_requests_ : responses_owned_;
   }
   cql::FrameDecoder& decoder(cql::Direction direction) {
     return isRequest(direction) ? codec_.request() : codec_.response();
@@ -182,6 +269,13 @@ private:
   }
 
   bool fail(cql::Direction direction, const cql::Status& status);
+  // Fails a direction from inside a codec callback.
+  void failFromCallback(cql::Direction direction, SessionFailure failure, cql::ErrorCode code,
+                        const std::string& message);
+  bool wantsResponseOwnership() const;
+  void makeTracker(cql::topology::EventAddressMode event_addresses);
+  void applyLocalHostId();
+  void noteStartup(const cql::Frame& frame);
   void syncHandshakeState();
 
   bool wantsRequestBody(const cql::FrameHeader& header) const;
@@ -201,21 +295,37 @@ private:
   static LocalReply makeError(uint8_t version, int16_t stream, int32_t code,
                               const std::string& message);
   void rejectRequest(const cql::FrameHeader& request, int32_t code, const std::string& message);
+  void writeLocalReplies(cql::Buffer& out);
 
   const SessionOptions options_;
   SessionCallbacks& callbacks_;
   const bool owns_requests_;
-  const bool owns_responses_;
+  // Whether the response stream is owned right now.
+  bool responses_owned_;
+  // The client sent REGISTER: an EVENT may arrive at any time, so the response stream stays
+  // owned for the rest of the connection.
+  bool registered_for_events_{false};
+  // Set while alignResponseData() looks for the end of the frame or segment in flight: the
+  // response decoder is paused there.
+  bool pause_at_response_boundary_{false};
+  // Stream offset of the first byte from the server decoded since beginResponseData().
+  uint64_t response_base_{0};
   cql::ConnectionCodec codec_;
   Sink request_sink_;
   Sink response_sink_;
   StreamRebuilder request_out_;
   StreamRebuilder response_out_;
-  // Extension point (topology rewriting): null unless options_.topology_state_ is set.
+  // Null unless options_.topology_state_ is set.
   std::unique_ptr<cql::topology::ConnectionTracker> tracker_;
+  cql::topology::EventAddressMode tracker_event_addresses_{
+      cql::topology::EventAddressMode::Rewrite};
+  // The connection's node according to the upstream host and to the listener address.
+  std::optional<cql::topology::HostId> upstream_host_id_;
+  std::optional<cql::topology::HostId> listener_host_id_;
 
   ConnectionState state_;
   cql::Status error_;
+  SessionFailure failure_{SessionFailure::None};
   cql::Direction error_direction_{cql::Direction::Request};
   bool startup_reported_{false};
   // User name of the last SASL PLAIN token, not yet confirmed by the server.

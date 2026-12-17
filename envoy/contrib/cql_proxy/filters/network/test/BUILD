@@ -22,6 +22,7 @@ envoy_cc_test_library(
     hdrs = ["cql_test_utils.h"],
     deps = [
         "//third_party/cql:cql_codec",
+        "//third_party/cql:cql_topology",
     ],
 )
 
@@ -37,17 +38,47 @@ envoy_cc_test_library(
     ],
 )
 
+# A filter with mocked callbacks, for the unit tests.
+envoy_cc_test_library(
+    name = "cql_filter_harness_lib",
+    hdrs = ["cql_filter_harness.h"],
+    deps = [
+        ":cql_test_utils_lib",
+        "//contrib/cql_proxy/filters/network/source:filter",
+        "//source/common/buffer:buffer_lib",
+        "//source/common/network:utility_lib",
+        "//source/common/stats:isolated_store_lib",
+        "//test/mocks/network:network_mocks",
+        "//test/mocks/upstream:host_mocks",
+        "//test/test_common:environment_lib",
+    ],
+)
+
 envoy_cc_test(
     name = "cql_filter_test",
     srcs = ["cql_filter_test.cc"],
     data = [":fixtures"],
     deps = [
+        ":cql_filter_harness_lib",
         ":cql_test_utils_lib",
         "//contrib/cql_proxy/filters/network/source:filter",
         "//source/common/buffer:buffer_lib",
         "//source/common/stats:isolated_store_lib",
         "//test/mocks/network:network_mocks",
         "//test/test_common:environment_lib",
+    ],
+)
+
+# Topology rewriting for mirrored mode.
+envoy_cc_test(
+    name = "cql_topology_test",
+    srcs = ["cql_topology_test.cc"],
+    data = [":fixtures"],
+    deps = [
+        ":cql_filter_harness_lib",
+        ":cql_test_utils_lib",
+        "//contrib/cql_proxy/filters/network/source:filter",
+        "//contrib/cql_proxy/filters/network/source:topology_config_lib",
     ],
 )
 
@@ -90,6 +121,19 @@ envoy_cc_test(
         ":cql_integration_lib",
         ":cql_test_utils_lib",
         "//test/test_common:environment_lib",
+        "//test/test_common:utility_lib",
+    ],
+)
+
+envoy_cc_test(
+    name = "cql_topology_integration_test",
+    size = "large",
+    srcs = ["cql_topology_integration_test.cc"],
+    deps = [
+        ":cql_integration_lib",
+        ":cql_test_utils_lib",
+        "//test/test_common:environment_lib",
+        "//test/test_common:network_utility_lib",
         "//test/test_common:utility_lib",
     ],
 )

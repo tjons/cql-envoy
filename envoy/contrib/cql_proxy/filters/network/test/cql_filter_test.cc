@@ -11,13 +11,12 @@
 #include "test/test_common/environment.h"
 
 #include "contrib/cql_proxy/filters/network/source/cql_filter.h"
+#include "contrib/cql_proxy/filters/network/test/cql_filter_harness.h"
 #include "contrib/cql_proxy/filters/network/test/cql_test_utils.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
 
 using testing::_;
-using testing::Invoke;
-using testing::NiceMock;
 
 namespace Envoy {
 namespace Extensions {
@@ -53,112 +52,6 @@ std::string authenticateBody() {
 // The body of AUTH_SUCCESS without a token: a null [bytes].
 std::string nullToken() { return std::string(4, '\xff'); }
 
-/**
- * A filter with mocked callbacks. The harness plays the parts of the connection and of tcp_proxy:
- * what the filter lets pass or injects toward the server ends in upstream_, what it lets pass or
- * injects toward the client in downstream_.
- */
-class FilterHarness {
-public:
-  explicit FilterHarness(const SessionOptions& session_options = {}) {
-    CqlFilterConfig::Options options;
-    options.stat_prefix_ = "cql.test";
-    options.session_ = session_options;
-    config_ = std::make_shared<CqlFilterConfig>(options, *store_.rootScope());
-    filter_ = std::make_unique<CqlFilter>(config_);
-    filter_->initializeReadFilterCallbacks(read_callbacks_);
-    filter_->initializeWriteFilterCallbacks(write_callbacks_);
-    ON_CALL(read_callbacks_, injectReadDataToFilterChain(_, _))
-        .WillByDefault(Invoke([this](Buffer::Instance& data, bool end_stream) {
-          upstream_.append(data.toString());
-          data.drain(data.length());
-          upstream_end_stream_ = upstream_end_stream_ || end_stream;
-        }));
-    ON_CALL(write_callbacks_, injectWriteDataToFilterChain(_, _))
-        .WillByDefault(Invoke([this](Buffer::Instance& data, bool) {
-          downstream_.append(data.toString());
-          data.drain(data.length());
-        }));
-    EXPECT_EQ(Network::FilterStatus::Continue, filter_->onNewConnection());
-  }
-
-  Network::FilterStatus fromClient(Buffer::Instance& data, bool end_stream = false) {
-    const Network::FilterStatus status = filter_->onData(data, end_stream);
-    if (status == Network::FilterStatus::Continue) {
-      // tcp_proxy takes everything it is given.
-      upstream_.append(data.toString());
-      data.drain(data.length());
-      continued_++;
-    } else {
-      // A filter that stops the iteration must not leave bytes behind: the connection would
-      // show them to it again.
-      EXPECT_EQ(0, data.length());
-      stopped_++;
-    }
-    return status;
-  }
-
-  Network::FilterStatus fromClient(const std::string& bytes, bool end_stream = false) {
-    Buffer::OwnedImpl data(bytes);
-    return fromClient(data, end_stream);
-  }
-
-  Network::FilterStatus fromServer(Buffer::Instance& data, bool end_stream = false) {
-    const Network::FilterStatus status = filter_->onWrite(data, end_stream);
-    if (status == Network::FilterStatus::Continue) {
-      downstream_.append(data.toString());
-      data.drain(data.length());
-      continued_++;
-    } else {
-      // tcp_proxy asserts this after writing to the downstream connection.
-      EXPECT_EQ(0, data.length());
-      stopped_++;
-    }
-    return status;
-  }
-
-  Network::FilterStatus fromServer(const std::string& bytes, bool end_stream = false) {
-    Buffer::OwnedImpl data(bytes);
-    return fromServer(data, end_stream);
-  }
-
-  void replay(const std::vector<ReplayUnit>& units) {
-    for (const ReplayUnit& unit : units) {
-      if (unit.request_) {
-        fromClient(unit.bytes_);
-      } else {
-        fromServer(unit.bytes_);
-      }
-    }
-  }
-
-  // Sends the bytes split into pieces of `size`.
-  void clientInPieces(const std::string& bytes, size_t size) {
-    for (size_t pos = 0; pos < bytes.size(); pos += size) {
-      fromClient(bytes.substr(pos, size));
-    }
-  }
-  void serverInPieces(const std::string& bytes, size_t size) {
-    for (size_t pos = 0; pos < bytes.size(); pos += size) {
-      fromServer(bytes.substr(pos, size));
-    }
-  }
-
-  const CqlProxyStats& stats() const { return filter_->stats(); }
-  const ConnectionState& state() const { return filter_->connectionState(); }
-
-  Stats::IsolatedStoreImpl store_;
-  NiceMock<Network::MockReadFilterCallbacks> read_callbacks_;
-  NiceMock<Network::MockWriteFilterCallbacks> write_callbacks_;
-  CqlFilterConfigSharedPtr config_;
-  std::unique_ptr<CqlFilter> filter_;
-  std::string upstream_;
-  std::string downstream_;
-  bool upstream_end_stream_{false};
-  uint64_t continued_{0};
-  uint64_t stopped_{0};
-};
-
 // ---- captured connections ----
 
 struct FixtureCase {
@@ -182,8 +75,9 @@ struct FixtureCase {
   uint64_t protocol_unsupported_;
   uint64_t request_segments_;
   uint64_t response_segments_;
-  // The capture uses protocol v5 LZ4 segments. The filter writes segments uncompressed, so a
-  // rebuilt stream has the same frames but not the same bytes.
+  // The capture uses protocol v5 LZ4 segments. The filter compresses the segments it writes
+  // with a compressor of its own, so a rebuilt stream has the same frames but not the same
+  // bytes.
   bool lz4_segments_;
 };
 
@@ -647,6 +541,34 @@ TEST_P(CqlFilterRejectTest, LocalReplyWaitsForAFrameBoundary) {
   expected_downstream_ += answer + rejection(2);
   EXPECT_EQ(expected_upstream_, harness_.upstream_);
   EXPECT_EQ(expected_downstream_, harness_.downstream_);
+}
+
+// The reply does not have to wait for a buffer that ends on a boundary: it goes in at the last
+// boundary inside the buffer, between the end of one response and the start of the next.
+TEST_P(CqlFilterRejectTest, LocalReplyGoesInAtABoundaryInsideABuffer) {
+  handshake();
+  const std::string requests =
+      wrap({query(1, "SELECT * FROM ks.allowed")}) + wrap({query(3, "SELECT * FROM ks.allowed")});
+  harness_.fromClient(requests);
+  expected_upstream_ += requests;
+
+  const std::string first = wrap({legacyFrame(version(), true, 1, OpResult, voidResultBody())});
+  const std::string second = wrap({legacyFrame(version(), true, 3, OpResult, voidResultBody())});
+  ASSERT_GT(first.size(), 5);
+  ASSERT_GT(second.size(), 5);
+  harness_.fromServer(first.substr(0, 5));
+  harness_.fromClient(wrap({query(2, "SELECT * FROM ks.forbidden")}));
+  EXPECT_EQ(1, harness_.filter_->session().pendingLocalReplies());
+
+  // The end of the first response and the start of the second in one buffer.
+  EXPECT_EQ(Network::FilterStatus::Continue,
+            harness_.fromServer(first.substr(5) + second.substr(0, 5)));
+  EXPECT_EQ(0, harness_.filter_->session().pendingLocalReplies());
+  EXPECT_EQ(expected_downstream_ + first + rejection(2) + second.substr(0, 5),
+            harness_.downstream_);
+  harness_.fromServer(second.substr(5));
+  EXPECT_EQ(expected_upstream_, harness_.upstream_);
+  EXPECT_EQ(expected_downstream_ + first + rejection(2) + second, harness_.downstream_);
 }
 
 // The same exchange a byte at a time in both directions.

@@ -1,6 +1,9 @@
 #include "contrib/cql_proxy/filters/network/source/cql_session.h"
 
+#include <algorithm>
 #include <utility>
+
+#include "contrib/cql_proxy/filters/network/source/cql_topology_config.h"
 
 namespace Envoy {
 namespace Extensions {
@@ -21,6 +24,14 @@ cql::DecoderConfig decoderConfig(const SessionOptions& options) {
 bool isSegmented(cql::Framing framing) { return framing != cql::Framing::Legacy; }
 
 } // namespace
+
+cql::topology::EventAddressMode eventAddressModeForDriver(const std::string& driver_name) {
+  // gocql 2.x reports "github.com/apache/cassandra-gocql-driver", 1.x "github.com/gocql/gocql".
+  if (driver_name.find("gocql") != std::string::npos) {
+    return cql::topology::EventAddressMode::KeepOriginal;
+  }
+  return cql::topology::EventAddressMode::Rewrite;
+}
 
 // ---- StreamRebuilder ----
 
@@ -58,6 +69,15 @@ void StreamRebuilder::addFrame(const cql::FrameHeader& header, cql::Bytes body,
   cql::appendFrame(segment_, header, body);
 }
 
+void StreamRebuilder::addPlainFrame(const cql::FrameHeader& header, cql::Bytes plain_body,
+                                    cql::Framing framing, cql::Compression compression) {
+  if (isSegmented(framing)) {
+    addFrame(header, plain_body, framing);
+    return;
+  }
+  cql::appendCompressedFrame(output_, header, plain_body, compression);
+}
+
 bool StreamRebuilder::endSegment(bool self_contained, cql::Framing framing) {
   if (self_contained && segment_.size() > cql::kMaxSegmentPayload) {
     return false;
@@ -87,6 +107,11 @@ cql::BodyMode Session::Sink::onHeader(const cql::FrameHeader& header) {
   if (session_.isRequest(direction_)) {
     session_.callbacks_.onRequestFrame(header);
     buffered = session_.wantsRequestBody(header);
+    if (session_.tracker_ != nullptr && header.is(cql::Opcode::Register)) {
+      // Whatever it registers for: the tracker wants to see every EVENT, and one may now arrive
+      // at any time. Drivers register on their control connection only.
+      session_.registered_for_events_ = true;
+    }
   } else {
     session_.callbacks_.onResponseFrame(header);
     if (header.version <= cql::kMaxVersion) {
@@ -101,6 +126,16 @@ cql::BodyMode Session::Sink::onHeader(const cql::FrameHeader& header) {
       }
     }
     buffered = session_.wantsResponseBody(header);
+    if (session_.tracker_ != nullptr && !session_.responses_owned_ &&
+        header.version <= cql::kMaxVersion && session_.tracker_->wantsResponse(header)) {
+      // The frame may have to be replaced, which cannot be done to a stream that is passing
+      // through. beginResponseData() is meant to make this impossible; if it happens anyway
+      // the frame must not go out.
+      session_.failFromCallback(direction_, SessionFailure::TopologyUnowned,
+                                cql::ErrorCode::InvalidState,
+                                "a topology frame arrived on a response stream that is not owned");
+      return cql::BodyMode::Buffered;
+    }
   }
   if (!buffered && session_.owns(direction_)) {
     session_.rebuilder(direction_)
@@ -125,6 +160,10 @@ void Session::Sink::onFrame(const cql::Frame& frame) {
     session_.onRequestFrame(frame);
   } else {
     session_.onResponseFrame(frame);
+    if (session_.pause_at_response_boundary_ && !isSegmented(frame.framing)) {
+      // The end of a v3/v4 frame is a boundary.
+      session_.codec_.response().pause();
+    }
   }
 }
 
@@ -135,6 +174,10 @@ void Session::Sink::onBodyChunk(const cql::FrameHeader&, cql::Bytes chunk, bool 
   }
   if (last && isSegmented(framing)) {
     session_.frames_in_segment_[session_.isRequest(direction_) ? 0 : 1]++;
+  }
+  if (last && !isSegmented(framing) && !session_.isRequest(direction_) &&
+      session_.pause_at_response_boundary_) {
+    session_.codec_.response().pause();
   }
 }
 
@@ -149,31 +192,144 @@ void Session::Sink::onSegmentEnd(const cql::SegmentInfo& info) {
                    "a rebuilt segment exceeds the segment payload limit");
     }
   }
+  if (info.boundary && !session_.isRequest(direction_) && session_.pause_at_response_boundary_) {
+    // In v5 only the end of a segment that leaves no frame open is a boundary.
+    session_.codec_.response().pause();
+  }
 }
 
 // ---- Session ----
 
 Session::Session(const SessionOptions& options, SessionCallbacks& callbacks)
     : options_(options), callbacks_(callbacks),
-      owns_requests_(options.rebuild_requests_ || !options.reject_query_substring_.empty() ||
-                     options.topology_state_ != nullptr),
-      owns_responses_(options.rebuild_responses_ || options.topology_state_ != nullptr),
-      codec_(decoderConfig(options)), request_sink_(*this, cql::Direction::Request),
+      owns_requests_(options.rebuild_requests_ || !options.reject_query_substring_.empty()),
+      responses_owned_(options.rebuild_responses_), codec_(decoderConfig(options)),
+      request_sink_(*this, cql::Direction::Request),
       response_sink_(*this, cql::Direction::Response) {
   if (options_.topology_state_ != nullptr) {
-    // EXTENSION POINT (topology rewriting). Still missing before this may be switched on:
-    // TrackerOptions from the configuration (event address mode per driver), and
-    // setLocalHostId() from the metadata of the upstream host tcp_proxy picked.
-    tracker_ = std::make_unique<cql::topology::ConnectionTracker>(options_.topology_state_);
+    // Until STARTUP names the driver, events are rewritten. No event can arrive before then.
+    makeTracker(options_.event_addresses_.value_or(cql::topology::EventAddressMode::Rewrite));
   }
+}
+
+void Session::makeTracker(cql::topology::EventAddressMode event_addresses) {
+  cql::topology::TrackerOptions tracker_options;
+  tracker_options.event_addresses = event_addresses;
+  tracker_ =
+      std::make_unique<cql::topology::ConnectionTracker>(options_.topology_state_, tracker_options);
+  tracker_event_addresses_ = event_addresses;
+  tracker_->setCompression(codec_.compression());
+  applyLocalHostId();
+}
+
+bool Session::legacyClientMissesNodes() const {
+  if (!legacyPeersOnly()) {
+    return false;
+  }
+  const std::shared_ptr<const cql::topology::TopologySnapshot> snapshot =
+      options_.topology_state_->snapshot();
+  return snapshot != nullptr && !snapshot->allOnContactPort();
+}
+
+void Session::applyLocalHostId() {
+  if (upstream_host_id_.has_value()) {
+    tracker_->setLocalHostId(*upstream_host_id_);
+  } else if (listener_host_id_.has_value()) {
+    tracker_->setLocalHostId(*listener_host_id_);
+  }
+}
+
+void Session::setUpstreamAddress(const std::string& address, uint32_t port) {
+  if (tracker_ == nullptr) {
+    return;
+  }
+  const std::optional<cql::topology::IpAddress> ip = cql::topology::IpAddress::parse(address);
+  const std::shared_ptr<const cql::topology::TopologySnapshot> snapshot =
+      options_.topology_state_->snapshot();
+  if (!ip.has_value() || snapshot == nullptr) {
+    return;
+  }
+  // Only the snapshot is asked, not the learned directory: what the control plane says about
+  // the node tcp_proxy connected to is authoritative, a learned address is a hint.
+  upstream_host_id_ = snapshot->findByNative(*ip, static_cast<int32_t>(port));
+  applyLocalHostId();
+}
+
+void Session::setDownstreamLocalAddress(const std::string& address, uint32_t port) {
+  if (tracker_ == nullptr) {
+    return;
+  }
+  const std::shared_ptr<const cql::topology::TopologySnapshot> snapshot =
+      options_.topology_state_->snapshot();
+  if (snapshot == nullptr) {
+    return;
+  }
+  listener_host_id_ = findNodeByAdvertisedEndpoint(*snapshot, address, port);
+  applyLocalHostId();
 }
 
 bool Session::fail(cql::Direction direction, const cql::Status& status) {
   if (error_.ok()) {
     error_ = status;
     error_direction_ = direction;
+    if (failure_ == SessionFailure::None) {
+      failure_ = SessionFailure::Decode;
+    }
   }
   return false;
+}
+
+void Session::failFromCallback(cql::Direction direction, SessionFailure failure,
+                               cql::ErrorCode code, const std::string& message) {
+  if (failure_ == SessionFailure::None) {
+    failure_ = failure;
+  }
+  decoder(direction).fail(code, message);
+}
+
+bool Session::wantsResponseOwnership() const {
+  return options_.rebuild_responses_ || registered_for_events_ ||
+         (tracker_ != nullptr && tracker_->pendingCount() > 0);
+}
+
+Session::ResponseMode Session::beginResponseData() {
+  response_base_ = codec_.response().bytesReceived();
+  const bool wanted = wantsResponseOwnership();
+  if (responses_owned_ == wanted) {
+    return wanted ? ResponseMode::Owned : ResponseMode::Observe;
+  }
+  if (!codec_.response().atBoundary()) {
+    // In the middle of a frame or segment. Giving ownership up can wait for a later buffer;
+    // taking it cannot.
+    return wanted ? ResponseMode::Align : ResponseMode::Owned;
+  }
+  responses_owned_ = wanted;
+  return wanted ? ResponseMode::Owned : ResponseMode::Observe;
+}
+
+size_t Session::alignResponseData(cql::Bytes data, bool& aligned) {
+  cql::FrameDecoder& decoder = codec_.response();
+  const uint64_t base = decoder.bytesReceived();
+  // The sink pauses the decoder in the callback that ends the frame or segment in flight. The
+  // decoder then holds the rest of `data` without dispatching it.
+  pause_at_response_boundary_ = true;
+  const bool ok = onResponseData(data);
+  pause_at_response_boundary_ = false;
+  aligned = false;
+  if (!ok) {
+    return 0;
+  }
+  if (!decoder.paused()) {
+    // The buffer ended first.
+    return data.size();
+  }
+  aligned = true;
+  const uint64_t cut = decoder.lastBoundary() - base;
+  // From here the stream is owned. What the decoder held back is dispatched to the rebuilder.
+  responses_owned_ = true;
+  decoder.resume();
+  onResponseData({});
+  return static_cast<size_t>(cut);
 }
 
 bool Session::onRequestData(cql::Bytes data) {
@@ -223,10 +379,7 @@ void Session::syncHandshakeState() {
 }
 
 bool Session::wantsRequestBody(const cql::FrameHeader& header) const {
-  // The codec inspects STARTUP itself and always buffers it. It remembers the mode chosen here
-  // only for the duration of one decode call, so a STARTUP that arrives split across reads comes
-  // back through onFrame() whatever was asked for. Asking for a buffered frame keeps the two
-  // cases alike.
+  // The session reads the driver's name from STARTUP. The codec buffers the frame anyway.
   if (header.is(cql::Opcode::Startup)) {
     return true;
   }
@@ -248,7 +401,9 @@ bool Session::wantsRequestBody(const cql::FrameHeader& header) const {
   case cql::Opcode::Prepare:
     return tracker_ != nullptr || options_.statement_cache_ != nullptr;
   case cql::Opcode::Execute:
-    return tracker_ != nullptr;
+    // The hot path. Only when some connection has prepared a topology statement does an
+    // EXECUTE have to be looked at.
+    return tracker_ != nullptr && options_.topology_state_->preparedCount() > 0;
   default:
     return false;
   }
@@ -258,8 +413,8 @@ bool Session::wantsResponseBody(const cql::FrameHeader& header) const {
   if (header.version > cql::kMaxVersion) {
     return false;
   }
-  // EXTENSION POINT (topology rewriting): every EVENT and every response to a tracked request
-  // must be complete before it can be rewritten.
+  // Topology rewriting: every EVENT and every response to a tracked request must be complete
+  // before it can be rewritten.
   if (tracker_ != nullptr && tracker_->wantsResponse(header)) {
     return true;
   }
@@ -278,6 +433,8 @@ void Session::onRequestFrame(const cql::Frame& frame) {
   const cql::FrameHeader& header = frame.header;
   if (header.is(cql::Opcode::AuthResponse)) {
     noteAuthResponse(frame);
+  } else if (header.is(cql::Opcode::Startup)) {
+    noteStartup(frame);
   }
 
   // Development switch for the PLAN.md section 3 experiment: withhold one request and answer it
@@ -289,12 +446,19 @@ void Session::onRequestFrame(const cql::Frame& frame) {
     return;
   }
 
-  // EXTENSION POINT (topology rewriting, PLAN.md section 4.5). Disabled: tracker_ is null.
+  // Topology rewriting (PLAN.md section 4.5): a QUERY, PREPARE or EXECUTE that reads
+  // system.local, system.peers or system.peers_v2 is remembered, and from the next buffer of the
+  // server on the response stream is owned until its result has been rewritten.
   if (tracker_ != nullptr && (header.is(cql::Opcode::Query) || header.is(cql::Opcode::Prepare) ||
                               header.is(cql::Opcode::Execute))) {
     if (tracker_->onRequest(header, frame.body) == cql::topology::RequestAction::Reject) {
-      rejectRequest(header, cql::ErrorCodes::Overloaded,
-                    "cql_proxy: too many topology requests in flight");
+      // The tracker follows a bounded number of topology requests per connection (256; a
+      // driver has a handful in flight). The result of this one could not be rewritten, and
+      // an unrewritten one would hand the client node addresses it may not be able to reach.
+      // The request stream is not owned, so the request cannot be withheld either: the
+      // connection is closed.
+      failFromCallback(cql::Direction::Request, SessionFailure::TopologyOverflow,
+                       cql::ErrorCode::BufferOverflow, "too many topology requests in flight");
       return;
     }
   }
@@ -322,35 +486,43 @@ void Session::onResponseFrame(const cql::Frame& frame) {
   }
 
   const cql::Framing framing = codec_.response().framing();
-  // EXTENSION POINT (topology rewriting, PLAN.md section 4.5). Disabled: tracker_ is null. This
-  // is where a rewritten RESULT or EVENT replaces the original, which is why the session has to
-  // own the response byte stream whenever a tracker exists.
-  if (tracker_ != nullptr && tracker_->wantsResponse(header)) {
+  // Topology rewriting (PLAN.md section 4.5): this is where a rewritten RESULT or EVENT takes
+  // the place of the original. The stream is owned here; Sink::onHeader() saw to that.
+  if (tracker_ != nullptr && responses_owned_ && tracker_->wantsResponse(header)) {
     cql::Buffer new_body;
     const cql::topology::Outcome outcome = tracker_->onResponse(header, frame.body, new_body);
+    callbacks_.onTopologyOutcome(header, outcome);
     switch (outcome.action) {
     case cql::topology::Action::Pass:
       break;
     case cql::topology::Action::Replace:
-      response_out_.addFrame(cql::topology::ConnectionTracker::outputHeader(header, new_body),
-                             new_body, framing);
+      // The tracker hands back an uncompressed body. If the original was compressed (v3/v4:
+      // per frame), so is the replacement, where the codec can.
+      if ((header.flags & cql::FrameFlags::Compression) != 0) {
+        response_out_.addPlainFrame(header, new_body, framing, codec_.compression());
+      } else {
+        response_out_.addFrame(cql::topology::ConnectionTracker::outputHeader(header, new_body),
+                               new_body, framing);
+      }
       return;
     case cql::topology::Action::Drop:
       return;
     case cql::topology::Action::Fail:
-      // Must not reach the client as it is. An EVENT is dropped; a response is replaced by an
-      // error on its stream.
+      // The frame could not be inspected and must not reach the client as it is: it may name
+      // nodes by addresses the client cannot reach, or nodes it is not meant to see. An EVENT is
+      // dropped. A response is replaced by an error on its stream, which fails that one request
+      // and leaves the connection and everything else on it alone.
       if (!header.is(cql::Opcode::Event)) {
-        const LocalReply reply =
-            makeError(header.version, header.stream, cql::ErrorCodes::ServerError,
-                      "cql_proxy: a topology result could not be processed");
+        const LocalReply reply = makeError(
+            header.version, header.stream, cql::ErrorCodes::ServerError,
+            std::string("cql_proxy: a topology result could not be rewritten: ") + outcome.reason);
         response_out_.addFrame(reply.header_, reply.body_, framing);
       }
       return;
     }
   }
 
-  if (owns_responses_) {
+  if (responses_owned_) {
     response_out_.addFrame(header, frame.body, framing);
   }
 }
@@ -381,6 +553,27 @@ void Session::noteAuthResponse(const cql::Frame& frame) {
       token.token.hasData() && cql::parsePlainCredentials(token.token.data, credentials)) {
     // The password is not copied anywhere.
     claimed_role_ = std::string(credentials.username);
+  }
+}
+
+void Session::noteStartup(const cql::Frame& frame) {
+  if (tracker_ == nullptr || options_.event_addresses_.has_value() ||
+      tracker_->pendingCount() > 0) {
+    return;
+  }
+  cql::Buffer scratch;
+  cql::Bytes message;
+  cql::Startup startup;
+  if (frame.header.version > cql::kMaxVersion || !plainMessage(frame, scratch, message) ||
+      !cql::parseStartup(message, startup)) {
+    return;
+  }
+  const auto driver_name = startup.option("DRIVER_NAME");
+  const cql::topology::EventAddressMode wanted =
+      eventAddressModeForDriver(driver_name.has_value() ? std::string(*driver_name) : "");
+  if (wanted != tracker_event_addresses_) {
+    // The tracker takes its options when it is made, and has seen nothing yet.
+    makeTracker(wanted);
   }
 }
 
@@ -484,6 +677,23 @@ bool Session::takeLocalReplies(cql::Buffer& out) {
   if (local_replies_.empty() || !codec_.response().atBoundary()) {
     return false;
   }
+  writeLocalReplies(out);
+  return true;
+}
+
+bool Session::takeLocalRepliesInBuffer(cql::Buffer& out, uint64_t& offset) {
+  const uint64_t boundary = codec_.response().lastBoundary();
+  if (local_replies_.empty() || boundary < response_base_) {
+    return false;
+  }
+  // The last boundary in the buffer: what follows it has the framing the decoder is in now,
+  // also when the buffer held the answer to STARTUP.
+  offset = boundary - response_base_;
+  writeLocalReplies(out);
+  return true;
+}
+
+void Session::writeLocalReplies(cql::Buffer& out) {
   // Framed when it is written, not when it was queued: the response framing may have switched to
   // segments in between.
   const cql::Framing framing = codec_.response().framing();
@@ -497,7 +707,6 @@ bool Session::takeLocalReplies(cql::Buffer& out) {
     cql::appendSegment(out, frame, true, framing);
   }
   local_replies_.clear();
-  return true;
 }
 
 } // namespace CqlProxy

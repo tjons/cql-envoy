@@ -1,28 +1,57 @@
 #include "contrib/cql_proxy/filters/network/source/config.h"
 
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "envoy/registry/registry.h"
+#include "envoy/singleton/manager.h"
 
 #include "source/common/protobuf/utility.h"
 
 #include "contrib/cql_proxy/filters/network/source/cql_filter.h"
+#include "contrib/cql_proxy/filters/network/source/cql_topology_config.h"
 
 namespace Envoy {
 namespace Extensions {
 namespace NetworkFilters {
 namespace CqlProxy {
 
+SINGLETON_MANAGER_REGISTRATION(cql_proxy_topology_registry);
+
+std::shared_ptr<cql::topology::TopologyState>
+TopologyRegistry::getOrCreate(uint64_t key,
+                              std::shared_ptr<const cql::topology::TopologySnapshot> snapshot) {
+  // Forget the states whose last configuration is gone.
+  for (auto it = states_.begin(); it != states_.end();) {
+    if (it->second.expired()) {
+      it = states_.erase(it);
+    } else {
+      ++it;
+    }
+  }
+  const auto found = states_.find(key);
+  if (found != states_.end()) {
+    std::shared_ptr<cql::topology::TopologyState> state = found->second.lock();
+    if (state != nullptr) {
+      return state;
+    }
+  }
+  std::shared_ptr<cql::topology::TopologyState> state =
+      std::make_shared<cql::topology::TopologyState>(std::move(snapshot));
+  states_[key] = state;
+  return state;
+}
+
 absl::StatusOr<Network::FilterFactoryCb> CqlProxyConfigFactory::createFilterFactoryFromProtoTyped(
     const envoy::extensions::filters::network::cql_proxy::v3alpha::CqlProxy& proto_config,
     Server::Configuration::FactoryContext& context) {
   using Topology = envoy::extensions::filters::network::cql_proxy::v3alpha::Topology;
 
-  // The fields exist so the configuration does not have to be redesigned later. Until the
-  // features exist, accepting them silently would promise something the filter does not do.
-  if (proto_config.has_topology() && proto_config.topology().mode() != Topology::PASSTHROUGH) {
-    return absl::InvalidArgumentError("cql_proxy: topology rewriting is not implemented yet");
-  }
+  // The authorization fields exist so the configuration does not have to be redesigned later.
+  // Until the feature exists, accepting them silently would promise something the filter does
+  // not do.
   if (proto_config.has_authorization()) {
     return absl::InvalidArgumentError("cql_proxy: authorization is not implemented yet");
   }
@@ -35,11 +64,72 @@ absl::StatusOr<Network::FilterFactoryCb> CqlProxyConfigFactory::createFilterFact
   options.session_.reject_query_substring_ = experimental.reject_query_substring();
   options.session_.rebuild_requests_ = experimental.rebuild_requests();
   options.session_.rebuild_responses_ = experimental.rebuild_responses();
-  // EXTENSION POINT (topology rewriting): build a cql::topology::TopologyState from
-  // proto_config.topology() and the cluster's endpoint metadata, shared by all connections, and
-  // put it in options.session_.topology_state_.
   // EXTENSION POINT (authorization): create the cql::analyzer::StatementCache (one per upstream
   // cluster) and put it in options.session_.statement_cache_.
+
+  const Topology& topology = proto_config.topology();
+  switch (topology.mode()) {
+  case Topology::PASSTHROUGH:
+    break;
+  case Topology::MIRRORED: {
+    if (!topology.has_static_nodes()) {
+      return absl::InvalidArgumentError(
+          "cql_proxy: topology: mirrored mode needs static_nodes (endpoint_metadata is not "
+          "implemented yet)");
+    }
+    std::vector<TopologyNode> nodes;
+    for (const Topology::Node& node : topology.static_nodes().nodes()) {
+      TopologyNode out;
+      out.host_id_ = node.host_id();
+      out.address_ = node.address();
+      out.port_ = node.port();
+      out.native_address_ = node.native_address();
+      out.native_port_ = node.native_port();
+      nodes.push_back(out);
+    }
+    std::string error;
+    std::shared_ptr<const cql::topology::TopologySnapshot> snapshot =
+        makeTopologySnapshot(topology.contact_address(), topology.contact_port(), nodes, error);
+    if (snapshot == nullptr) {
+      return absl::InvalidArgumentError(fmt::format("cql_proxy: topology: {}", error));
+    }
+    if (!snapshot->addressPerNode()) {
+      // PLAN.md section 4.4: gocql tells hosts apart by address alone and the Node.js driver
+      // dials every node on one port, so neither can use nodes that differ only by port.
+      if (topology.require_address_per_node()) {
+        return absl::InvalidArgumentError(
+            "cql_proxy: topology: some nodes share an advertised address or use the contact "
+            "address, and require_address_per_node is set");
+      }
+      ENVOY_LOG(warn,
+                "cql_proxy: topology: some nodes share an advertised address or use the contact "
+                "address and differ by port only. gocql and the Node.js driver cannot use "
+                "such a topology: gocql sees those nodes as one host, the Node.js driver dials "
+                "every node on its one configured port.");
+    }
+    // Pinned: the registry only holds weak pointers, and looking it up again must find it.
+    std::shared_ptr<TopologyRegistry> registry =
+        context.serverFactoryContext().singletonManager().getTyped<TopologyRegistry>(
+            SINGLETON_MANAGER_REGISTERED_NAME(cql_proxy_topology_registry),
+            []() { return std::make_shared<TopologyRegistry>(); }, true);
+    options.session_.topology_state_ =
+        registry->getOrCreate(MessageUtil::hash(topology), std::move(snapshot));
+    switch (topology.event_address_mode()) {
+    case Topology::REWRITE:
+      options.session_.event_addresses_ = cql::topology::EventAddressMode::Rewrite;
+      break;
+    case Topology::KEEP_ORIGINAL:
+      options.session_.event_addresses_ = cql::topology::EventAddressMode::KeepOriginal;
+      break;
+    default:
+      // BY_DRIVER: left to each connection.
+      break;
+    }
+    break;
+  }
+  default:
+    return absl::InvalidArgumentError("cql_proxy: topology: this mode is not implemented yet");
+  }
 
   CqlFilterConfigSharedPtr filter_config =
       std::make_shared<CqlFilterConfig>(options, context.scope());

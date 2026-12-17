@@ -9,6 +9,7 @@
 #include "envoy/stats/scope.h"
 #include "envoy/stats/stats.h"
 #include "envoy/stats/stats_macros.h"
+#include "envoy/upstream/host_description.h"
 
 #include "source/common/common/logger.h"
 
@@ -58,6 +59,7 @@ namespace CqlProxy {
   COUNTER(request_total)                                                                           \
   COUNTER(response_auth_challenge)                                                                 \
   COUNTER(response_auth_success)                                                                   \
+  COUNTER(response_buffers_owned)                                                                  \
   COUNTER(response_authenticate)                                                                   \
   COUNTER(response_error)                                                                          \
   COUNTER(response_event)                                                                          \
@@ -67,6 +69,18 @@ namespace CqlProxy {
   COUNTER(response_segments)                                                                       \
   COUNTER(response_supported)                                                                      \
   COUNTER(response_total)                                                                          \
+  COUNTER(topology_events_dropped)                                                                 \
+  COUNTER(topology_events_rewritten)                                                               \
+  COUNTER(topology_legacy_peers_only)                                                              \
+  COUNTER(topology_legacy_peers_unreachable)                                                       \
+  COUNTER(topology_local_unmapped)                                                                 \
+  COUNTER(topology_port_not_conveyed)                                                              \
+  COUNTER(topology_request_overflow)                                                               \
+  COUNTER(topology_results_rewritten)                                                              \
+  COUNTER(topology_rewrite_failed)                                                                 \
+  COUNTER(topology_rows_dropped_hidden)                                                            \
+  COUNTER(topology_rows_dropped_unknown)                                                           \
+  COUNTER(topology_unfiltered)                                                                     \
   GAUGE(cx_active, Accumulate)                                                                     \
   HISTOGRAM(request_frames_per_segment, Unspecified)                                               \
   HISTOGRAM(response_frames_per_segment, Unspecified)
@@ -92,6 +106,12 @@ public:
   CqlFilterConfig(const Options& options, Stats::Scope& scope);
 
   const SessionOptions& sessionOptions() const { return session_options_; }
+  // The topology shared by the connections of this configuration, and by those of every other
+  // filter chain configured with the same topology. Null unless the mode is mirrored. A new
+  // snapshot can be swapped in at any time with setSnapshot().
+  const std::shared_ptr<cql::topology::TopologyState>& topologyState() const {
+    return session_options_.topology_state_;
+  }
   CqlProxyStats& stats() { return stats_; }
 
 private:
@@ -116,6 +136,10 @@ using CqlFilterConfigSharedPtr = std::shared_ptr<CqlFilterConfig>;
  * owns a direction (it has to withhold or replace frames), the filter drains the buffer, writes
  * the stream again from the decoded frames, injects that into the rest of the filter chain and
  * returns StopIteration.
+ *
+ * With topology rewriting (mirrored mode) the response direction is owned only while it has to
+ * be: from a request that reads system.local, system.peers or system.peers_v2 until its result,
+ * and for good once the client has sent REGISTER. Requests are never owned for it.
  *
  * Both paths rely on tcp_proxy draining what it is given, so every call sees only new bytes.
  */
@@ -148,6 +172,8 @@ public:
   void onErrorResponse(const cql::FrameHeader& header, int32_t code) override;
   void onSegment(cql::Direction direction, uint32_t frames) override;
   void onLocalReply(const cql::FrameHeader& request, int32_t error_code) override;
+  void onTopologyOutcome(const cql::FrameHeader& header,
+                         const cql::topology::Outcome& outcome) override;
   void onStatementAnalyzed(const cql::FrameHeader& request,
                            const cql::analyzer::Analysis& analysis) override;
 
@@ -155,12 +181,16 @@ public:
   const ConnectionState& connectionState() const { return session_.state(); }
   const Session& session() const { return session_; }
   const CqlProxyStats& stats() const { return config_->stats(); }
+  const CqlFilterConfigSharedPtr& config() const { return config_; }
 
 private:
   // Feeds every slice of `data` to the session without copying or changing the buffer. Returns
   // false if the stream cannot be decoded.
   bool decode(cql::Direction direction, const Buffer::Instance& data);
-  void onDecodeError();
+  // Closes the connection after the session has failed.
+  void onSessionFailure();
+  // Tells the session which node tcp_proxy connected to, once that is known.
+  void resolveUpstream();
   // Sends what the session wrote for the server to the filters after this one.
   void forwardRequests(bool end_stream);
   // Writes the local replies to the client if the server's stream is at a frame boundary.
@@ -171,7 +201,8 @@ private:
   Network::ReadFilterCallbacks* read_callbacks_{};
   Network::WriteFilterCallbacks* write_callbacks_{};
   bool connected_{false};
-  // Set by a decoding error. The connection is being closed and nothing more is forwarded.
+  bool upstream_resolved_{false};
+  // Set when the session failed. The connection is being closed and nothing more is forwarded.
   bool failed_{false};
 };
 

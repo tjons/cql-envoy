@@ -26,6 +26,16 @@ envoy_cc_library(
     ],
 )
 
+# Checks a topology configuration and builds the rewriter's snapshot. Envoy-independent too.
+envoy_cc_library(
+    name = "topology_config_lib",
+    srcs = ["cql_topology_config.cc"],
+    hdrs = ["cql_topology_config.h"],
+    deps = [
+        "//third_party/cql:cql_topology",
+    ],
+)
+
 envoy_cc_library(
     name = "filter",
     srcs = ["cql_filter.cc"],
@@ -37,6 +47,7 @@ envoy_cc_library(
         "//envoy/network:filter_interface",
         "//envoy/stats:stats_interface",
         "//envoy/stats:stats_macros",
+        "//envoy/upstream:host_description_interface",
         "//source/common/buffer:buffer_lib",
         "//source/common/common:minimal_logger_lib",
         "@abseil-cpp//absl/strings",
@@ -49,10 +60,14 @@ envoy_cc_contrib_extension(
     hdrs = ["config.h"],
     deps = [
         ":filter",
+        ":topology_config_lib",
         "//envoy/registry",
         "//envoy/server:filter_config_interface",
+        "//envoy/singleton:instance_interface",
+        "//envoy/singleton:manager_interface",
         "//source/common/protobuf:utility_lib",
         "//source/extensions/filters/network/common:factory_base_lib",
+        "//third_party/cql:cql_topology",
         "@envoy_api//contrib/envoy/extensions/filters/network/cql_proxy/v3alpha:pkg_cc_proto",
     ],
 )

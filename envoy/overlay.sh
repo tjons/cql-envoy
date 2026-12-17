@@ -180,20 +180,26 @@ copy_library analyzer/src/cql_analyzer cql_analyzer
 # ---- 3. test fixtures --------------------------------------------------------------------------
 
 # Captured connections the tests replay (contrib/cql_proxy/filters/network/test). The list has to
-# match FixtureCases in cql_filter_test.cc and the names in cql_integration_test.cc.
+# match FixtureCases in cql_filter_test.cc, MirroredCases in cql_topology_test.cc and the names in
+# cql_integration_test.cc.
 FIXTURES=(
   gocql-v4/conn02
   gocql-v4/conn05
   gocql-v4-lz4/conn01
+  gocql-v4-snappy/conn04
   gocql-v4-snappy/conn07
   gocql-v5/conn00
   gocql-v5/conn03
   gocql-v5/conn06
   gocql-v5-badcreds/conn00
+  gocql-v5-contact-alias/conn00
+  gocql-v5-contact-alias/conn01
   gocql-v5-lz4/conn06
   java-negotiate/conn02
   java-v4/conn05
+  java-v5-lz4/conn04
   java-v5-lz4/conn05
+  node-negotiate/conn01
   node-negotiate/conn03
   python-negotiate/conn00
 )

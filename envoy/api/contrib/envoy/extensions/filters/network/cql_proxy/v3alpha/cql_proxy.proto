@@ -35,8 +35,7 @@ message CqlProxy {
   // the limit of the protocol itself.
   google.protobuf.UInt32Value max_frame_size = 2 [(validate.rules).uint32 = {lte: 268435456 gt: 0}];
 
-  // [#not-implemented-hide:] Rewriting of the cluster topology that drivers discover. Setting
-  // this field is rejected until the feature is implemented.
+  // Rewriting of the cluster topology that drivers discover. By default nothing is rewritten.
   Topology topology = 3;
 
   // [#not-implemented-hide:] Per-request authorization, in addition to the permissions Cassandra
@@ -48,57 +47,124 @@ message CqlProxy {
   Experimental experimental = 5;
 }
 
-// [#not-implemented-hide:] How the Cassandra cluster is presented to drivers.
-// [#next-free-field: 6]
+// How the Cassandra cluster is presented to drivers.
+//
+// Drivers read ``system.local``, ``system.peers`` and ``system.peers_v2`` and then connect to every
+// node listed there. In ``MIRRORED`` mode the filter rewrites those results, and the
+// ``TOPOLOGY_CHANGE`` and ``STATUS_CHANGE`` events, so that every node is advertised at an
+// endpoint of the proxy. Each node should have an address of its own there, all on one port,
+// next to a contact address that clients configure: every driver tells hosts apart by address.
+// The listener (or filter chain) for a node's endpoint has to route to that node only. Filter
+// chains with an equal ``Topology`` share what they learn about the cluster, so configure the same
+// message on the contact endpoint and on every node endpoint.
+// [#next-free-field: 8]
 message Topology {
   enum Mode {
     // ``system.local``, ``system.peers``, ``system.peers_v2`` and topology events pass through
     // unchanged.
     PASSTHROUGH = 0;
 
-    // Every node is advertised as ``vip_address:<that node's port>``, with its real tokens, host
-    // id, data center and rack. Nodes without a port mapping are hidden.
+    // Every node is advertised at the endpoint configured for it, with its real tokens, host
+    // id, data center and rack. Nodes that are not listed are hidden from clients.
     MIRRORED = 1;
 
-    // A single node is advertised at ``vip_address:contact_port``.
+    // [#not-implemented-hide:] A single node is advertised at the contact endpoint.
     COLLAPSED = 2;
   }
 
-  // Ports of the nodes, listed in the configuration.
-  message StaticNodePorts {
-    // Maps the ``host_id`` of a node (a UUID in its canonical text form) to the port on the
-    // virtual IP address that reaches this node.
-    map<string, uint32> ports = 1;
+  // Which address a ``TOPOLOGY_CHANGE`` or ``STATUS_CHANGE`` event for a visible node carries.
+  enum EventAddressMode {
+    // Decided per connection from the ``DRIVER_NAME`` of its ``STARTUP``: ``KEEP_ORIGINAL`` if
+    // the name contains ``gocql``, ``REWRITE`` otherwise. The name is only a hint: a client can
+    // send anything, and a fork of a driver may report another name. Where the drivers are
+    // known, set the mode.
+    BY_DRIVER = 0;
+
+    // The node's advertised address and port, the values ``system.peers_v2`` is rewritten to.
+    // Right for drivers that match events against the native address they read (the Python,
+    // Java and Node.js drivers).
+    REWRITE = 1;
+
+    // The address the node sent. Right for gocql, which matches events against the internode
+    // address (``peer`` / ``broadcast_address``), which is not rewritten.
+    KEEP_ORIGINAL = 2;
   }
 
-  // Ports of the nodes, taken from the metadata of the endpoints of the upstream cluster.
-  message EndpointMetadataNodePorts {
+  // One Cassandra node.
+  // [#next-free-field: 6]
+  message Node {
+    // The ``host_id`` of the node, a UUID in its canonical text form.
+    string host_id = 1 [(validate.rules).string = {min_len: 1}];
+
+    // The address clients are told to reach this node at (IPv4 or IPv6, no host names): an
+    // address of the proxy that routes to this node and to no other. No two nodes may have the
+    // same address and port.
+    string address = 2 [(validate.rules).string = {min_len: 1}];
+
+    // The port clients are told to reach this node at. Normally the same for every node, and
+    // the same as ``contact_port``.
+    uint32 port = 3 [(validate.rules).uint32 = {lte: 65535 gte: 1}];
+
+    // The address the node itself reports for its native transport (``rpc_address`` /
+    // ``native_address``; IPv4 or IPv6, no host names). Optional. When given, events for the
+    // node can be rewritten before any client has read its ``system.peers_v2`` row, and a
+    // connection whose upstream host has this address knows from the start which node it
+    // reached.
+    string native_address = 4;
+
+    // The native transport port of the node. Zero matches any port.
+    uint32 native_port = 5 [(validate.rules).uint32 = {lte: 65535}];
+  }
+
+  // Nodes listed in the configuration.
+  message StaticNodes {
+    repeated Node nodes = 1 [(validate.rules).repeated = {min_items: 1}];
+  }
+
+  // [#not-implemented-hide:] Nodes taken from the metadata of the endpoints of the upstream
+  // cluster, so that service discovery decides which nodes are visible.
+  message EndpointMetadataNodes {
     // The filter metadata namespace to read. Defaults to ``envoy.filters.network.cql_proxy``.
     string metadata_namespace = 1;
 
     // The key holding the ``host_id`` of the node. Defaults to ``host_id``.
     string host_id_key = 2;
 
-    // The key holding the port on the virtual IP address that reaches the node. Defaults to
-    // ``node_port``.
-    string node_port_key = 3;
+    // The key holding the address clients are told to reach the node at. Defaults to
+    // ``advertised_address``.
+    string address_key = 3;
+
+    // The key holding the port clients are told to reach the node at. Defaults to
+    // ``advertised_port``.
+    string port_key = 4;
   }
 
   Mode mode = 1 [(validate.rules).enum = {defined_only: true}];
 
-  // The virtual IP address (IPv4 or IPv6, no host names) that clients use to reach every node.
-  string vip_address = 2;
+  // The address (IPv4 or IPv6, no host names) that clients configure as their contact point.
+  // Required in ``MIRRORED`` mode.
+  string contact_address = 2;
 
-  // The port on the virtual IP address that clients configure as their contact point. It must not
-  // be the port of any node, unless it always reaches that node.
+  // The port clients configure with it. Required in ``MIRRORED`` mode. The contact address and
+  // port together must not be the endpoint of any node.
   uint32 contact_port = 3 [(validate.rules).uint32 = {lte: 65535}];
 
-  // Where the port of each node comes from.
-  oneof node_port_source {
-    StaticNodePorts static_node_ports = 4;
+  // Where the nodes and their endpoints come from. Required in ``MIRRORED`` mode.
+  oneof node_source {
+    StaticNodes static_nodes = 4;
 
-    EndpointMetadataNodePorts endpoint_metadata = 5;
+    // [#not-implemented-hide:]
+    EndpointMetadataNodes endpoint_metadata = 5;
   }
+
+  EventAddressMode event_address_mode = 6 [(validate.rules).enum = {defined_only: true}];
+
+  // Nodes may share an address and differ by port only, or use the contact address with a port
+  // of their own. The Python and Java drivers can work with that. gocql cannot: it tells hosts
+  // apart by address alone, so all such nodes become one host to it. Neither can the Node.js
+  // driver, which dials every node on the one port it was configured with. By default such a
+  // topology is accepted with a warning in the log. Set this to refuse it.
+  bool require_address_per_node = 7;
 }
 
 // [#not-implemented-hide:] Constraints that requests have to satisfy.

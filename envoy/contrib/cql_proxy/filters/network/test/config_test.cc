@@ -137,27 +137,235 @@ max_frame_size: 268435457
                EnvoyException);
 }
 
+// An address per node on one port, and a contact address.
+const char MirroredYaml[] = R"EOF(
+topology:
+  mode: MIRRORED
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes:
+    nodes:
+    - host_id: 11111111-1111-1111-1111-111111111111
+      address: 192.0.2.11
+      port: 9042
+      native_address: 10.0.0.1
+      native_port: 9042
+    - host_id: 22222222-2222-2222-2222-222222222222
+      address: 192.0.2.12
+      port: 9042
+)EOF";
+
+TEST(CqlProxyConfigTest, MirroredTopology) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  std::shared_ptr<CqlFilter> filter =
+      createFilter(std::string("stat_prefix: contact") + MirroredYaml, context);
+  ASSERT_NE(nullptr, filter);
+  const std::shared_ptr<cql::topology::TopologyState> state = filter->config()->topologyState();
+  ASSERT_NE(nullptr, state);
+  const std::shared_ptr<const cql::topology::TopologySnapshot> snapshot = state->snapshot();
+  ASSERT_NE(nullptr, snapshot);
+  EXPECT_EQ("192.0.2.10", snapshot->contactAddress().toString());
+  EXPECT_EQ(9042, snapshot->contactPort());
+  EXPECT_EQ(2, snapshot->nodes().size());
+  EXPECT_TRUE(snapshot->addressPerNode());
+  EXPECT_TRUE(snapshot->allOnContactPort());
+  const auto node = snapshot->findByNative(*cql::topology::IpAddress::parse("10.0.0.1"), 9042);
+  ASSERT_TRUE(node.has_value());
+  EXPECT_EQ("11111111-1111-1111-1111-111111111111", node->toString());
+  EXPECT_EQ("192.0.2.11", snapshot->find(*node)->address.toString());
+  EXPECT_EQ(9042, snapshot->find(*node)->port);
+  // Nothing is owned up front: the response stream is taken only around topology traffic.
+  EXPECT_FALSE(filter->session().ownsRequests());
+  EXPECT_FALSE(filter->session().ownsResponses());
+  // The event address mode is left to each connection unless it is configured.
+  EXPECT_FALSE(filter->config()->sessionOptions().event_addresses_.has_value());
+
+  // Filter chains with an equal topology share one state, whatever else differs: a statement
+  // prepared through one listener is known to the others.
+  std::shared_ptr<CqlFilter> node_chain = createFilter(
+      std::string("stat_prefix: node1\nmax_frame_size: 1048576") + MirroredYaml, context);
+  ASSERT_NE(nullptr, node_chain);
+  EXPECT_EQ(state, node_chain->config()->topologyState());
+  EXPECT_NE(filter->config(), node_chain->config());
+
+  // Another topology is another state.
+  std::shared_ptr<CqlFilter> other = createFilter(R"EOF(
+stat_prefix: other
+topology:
+  mode: MIRRORED
+  contact_address: 192.0.2.20
+  contact_port: 9042
+  event_address_mode: KEEP_ORIGINAL
+  static_nodes:
+    nodes:
+    - host_id: 11111111-1111-1111-1111-111111111111
+      address: 192.0.2.21
+      port: 9042
+)EOF",
+                                                  context);
+  ASSERT_NE(nullptr, other);
+  EXPECT_NE(state, other->config()->topologyState());
+  ASSERT_TRUE(other->config()->sessionOptions().event_addresses_.has_value());
+  EXPECT_TRUE(cql::topology::EventAddressMode::KeepOriginal ==
+              *other->config()->sessionOptions().event_addresses_);
+}
+
+// One address with a port per node can be configured too, for fleets of Python and Java
+// clients. gocql and the Node.js driver cannot use it, so it can be refused.
+TEST(CqlProxyConfigTest, PortPerNodeTopology) {
+  const std::string yaml = R"EOF(
+stat_prefix: test
+topology:
+  mode: MIRRORED
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes:
+    nodes:
+    - {host_id: 11111111-1111-1111-1111-111111111111, address: 192.0.2.10, port: 19001}
+    - {host_id: 22222222-2222-2222-2222-222222222222, address: 192.0.2.10, port: 19002}
+)EOF";
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  std::shared_ptr<CqlFilter> filter = createFilter(yaml, context);
+  ASSERT_NE(nullptr, filter);
+  const std::shared_ptr<const cql::topology::TopologySnapshot> snapshot =
+      filter->config()->topologyState()->snapshot();
+  EXPECT_FALSE(snapshot->addressPerNode());
+  EXPECT_FALSE(snapshot->allOnContactPort());
+
+  ProtoConfig config;
+  TestUtility::loadFromYamlAndValidate(yaml + "  require_address_per_node: true\n", config);
+  CqlProxyConfigFactory factory;
+  const auto result = factory.createFilterFactoryFromProto(config, context);
+  EXPECT_EQ(absl::StatusCode::kInvalidArgument, result.status().code());
+  EXPECT_THAT(result.status().message(), testing::HasSubstr("require_address_per_node"));
+
+  // The flag does not get in the way of an address per node.
+  ProtoConfig per_address;
+  TestUtility::loadFromYamlAndValidate(std::string("stat_prefix: test") + MirroredYaml +
+                                           "  require_address_per_node: true\n",
+                                       per_address);
+  EXPECT_TRUE(factory.createFilterFactoryFromProto(per_address, context).ok());
+}
+
+// A topology that cannot work is refused when the configuration is loaded.
+TEST(CqlProxyConfigTest, InvalidTopologies) {
+  struct Case {
+    const char* what_;
+    const char* topology_;
+    const char* error_;
+  };
+  const Case cases[] = {
+      {"no nodes", R"EOF(
+  contact_address: 192.0.2.10
+  contact_port: 9042
+)EOF",
+       "static_nodes"},
+      {"no contact address", R"EOF(
+  contact_port: 9042
+  static_nodes:
+    nodes: [{host_id: 11111111-1111-1111-1111-111111111111, address: 192.0.2.11, port: 9042}]
+)EOF",
+       "contact_address"},
+      {"no contact port", R"EOF(
+  contact_address: 192.0.2.10
+  static_nodes:
+    nodes: [{host_id: 11111111-1111-1111-1111-111111111111, address: 192.0.2.11, port: 9042}]
+)EOF",
+       "contact_port"},
+      {"bad host_id", R"EOF(
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes: {nodes: [{host_id: node-1, address: 192.0.2.11, port: 9042}]}
+)EOF",
+       "is not a UUID"},
+      {"host name as node address", R"EOF(
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes:
+    nodes: [{host_id: 11111111-1111-1111-1111-111111111111, address: node1.example, port: 9042}]
+)EOF",
+       "is not an IPv4 or IPv6 address"},
+      // PLAN.md section 4.4.
+      {"a node at the contact endpoint", R"EOF(
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes:
+    nodes: [{host_id: 11111111-1111-1111-1111-111111111111, address: 192.0.2.10, port: 9042}]
+)EOF",
+       "is the contact endpoint"},
+      {"two nodes at one endpoint", R"EOF(
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes:
+    nodes:
+    - {host_id: 11111111-1111-1111-1111-111111111111, address: 192.0.2.11, port: 9042}
+    - {host_id: 22222222-2222-2222-2222-222222222222, address: 192.0.2.11, port: 9042}
+)EOF",
+       "more than one node"},
+      {"nodes from endpoint metadata", R"EOF(
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  endpoint_metadata: {}
+)EOF",
+       "endpoint_metadata is not implemented"},
+  };
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  CqlProxyConfigFactory factory;
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what_);
+    ProtoConfig config;
+    TestUtility::loadFromYamlAndValidate(
+        std::string("stat_prefix: test\ntopology:\n  mode: MIRRORED") + c.topology_, config);
+    const auto result = factory.createFilterFactoryFromProto(config, context);
+    EXPECT_EQ(absl::StatusCode::kInvalidArgument, result.status().code());
+    EXPECT_THAT(result.status().message(), testing::HasSubstr(c.error_));
+  }
+
+  ProtoConfig collapsed;
+  TestUtility::loadFromYamlAndValidate("stat_prefix: test\ntopology: {mode: COLLAPSED}", collapsed);
+  EXPECT_EQ(absl::StatusCode::kInvalidArgument,
+            factory.createFilterFactoryFromProto(collapsed, context).status().code());
+
+  // What the proto itself refuses.
+  ProtoConfig config;
+  EXPECT_THROW(TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+topology:
+  mode: MIRRORED
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes:
+    nodes: [{host_id: 11111111-1111-1111-1111-111111111111, address: 192.0.2.11, port: 0}]
+)EOF",
+                                                    config),
+               EnvoyException);
+  EXPECT_THROW(TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+topology:
+  mode: MIRRORED
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes:
+    nodes: [{host_id: 11111111-1111-1111-1111-111111111111, port: 9042}]
+)EOF",
+                                                    config),
+               EnvoyException);
+  EXPECT_THROW(TestUtility::loadFromYamlAndValidate(R"EOF(
+stat_prefix: test
+topology:
+  mode: MIRRORED
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  static_nodes: {}
+)EOF",
+                                                    config),
+               EnvoyException);
+}
+
 // The placeholders for features that do not exist yet are refused instead of ignored.
 TEST(CqlProxyConfigTest, UnimplementedFeaturesAreRejected) {
   NiceMock<Server::Configuration::MockFactoryContext> context;
   CqlProxyConfigFactory factory;
-  {
-    ProtoConfig config;
-    TestUtility::loadFromYamlAndValidate(R"EOF(
-stat_prefix: test
-topology:
-  mode: MIRRORED
-  vip_address: 192.0.2.10
-  contact_port: 9042
-  static_node_ports:
-    ports:
-      "5b6f3b1e-3a52-4a0e-9d4c-4b0a54f0d3a1": 19001
-)EOF",
-                                         config);
-    const auto result = factory.createFilterFactoryFromProto(config, context);
-    EXPECT_EQ(absl::StatusCode::kInvalidArgument, result.status().code());
-    EXPECT_THAT(result.status().message(), testing::HasSubstr("topology"));
-  }
   {
     ProtoConfig config;
     TestUtility::loadFromYamlAndValidate(R"EOF(

@@ -1,0 +1,17 @@
+# The "topology" and "topology_node" sections of scripts/proxied/envoy.yaml.tmpl for the current
+# cql_proxy.proto (contact endpoint, and an advertised address and port per node). Pass it to
+# scripts/proxied.sh as TOPOLOGY_TEMPLATE, or to gen-envoy-config.py with --topology-template.
+#% topology
+topology:
+  mode: ${topology_mode}
+  contact_address: "${contact_address}"
+  contact_port: ${contact_port}
+  static_nodes:
+    nodes:
+    ${{topology_nodes}}
+#% topology_node
+- host_id: ${host_id}
+  address: "${address}"
+  port: ${port}
+  native_address: "${native_address}"
+  native_port: ${native_port}
