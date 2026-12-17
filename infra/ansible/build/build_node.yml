@@ -40,7 +40,7 @@
     # GOTOOLCHAIN=local, so install the upstream toolchain instead.
     go_version: "1.27.5"
     go_arch: "{{ {'x86_64': 'amd64', 'aarch64': 'arm64'}[ansible_facts['architecture']] }}"
-    jdk_package: java-21-openjdk-devel
+    jdk_package: java-25-openjdk-devel   # Fedora 45 has no java-21
     # Idle reaper: deletes this server through the Hetzner API when nobody is
     # using it (see cql-idle-reaper.sh). The token is read from the environment
     # of the machine running ansible; `make configure` fills it from the project

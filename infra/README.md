@@ -194,10 +194,11 @@ fix on the first real run:
 - **Capacity.** On 2026-12-16 Hetzner's public pages marked the server types
   as "currently unavailable". `tofu apply` will say if `ccx63` can't be
   created in `hel1`; try another location or type.
-- **Image.** `fedora-43` matches inf but is near end of life; if Hetzner has
-  dropped it, set `image` to the current Fedora.
-- **Package names** on Fedora 43 (`util-linux-script`, `java-21-openjdk-devel`,
-  `wireshark-cli`) and the Docker CE repo's key import through `rpm_key`.
+- **Image.** `fedora-45`, the newest Fedora Hetzner offered on 2026-12-16
+  (inf's `fedora-43` is no longer offered). The package names the playbook
+  installs and the Docker CE repo for Fedora 45 were checked to exist, but the
+  playbook has not run on it.
+- **Docker CE repo key import** through `rpm_key`.
 - **Nested volume mount.** The cache is expected to appear in the container at
   `/build/persist` through Docker's recursive bind mount.
 - **SELinux.** If the image enforces SELinux and the container can't write

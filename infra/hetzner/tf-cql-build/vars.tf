@@ -35,7 +35,7 @@ variable "location" {
 variable "image" {
   description = "OS image. The playbook assumes Fedora (dnf5), as in inf."
   type        = string
-  default     = "fedora-43"
+  default     = "fedora-45"
 }
 
 variable "ssh_port" {
