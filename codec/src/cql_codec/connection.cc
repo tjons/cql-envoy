@@ -13,7 +13,9 @@ public:
     const BodyMode mode = user_.onHeader(h);
     if (h.is(Opcode::Startup)) {
       // STARTUP is always inspected; the caller still gets it in the mode it asked for.
-      startup_mode_ = mode;
+      // The choice is kept in the codec, not in this per-call object: the rest of the frame
+      // may arrive in a later onRequestData() call.
+      codec_.startup_mode_ = mode;
       return BodyMode::Buffered;
     }
     return mode;
@@ -27,7 +29,7 @@ public:
     if (!codec_.request_.status().ok()) {
       return;
     }
-    if (startup_mode_ == BodyMode::Buffered) {
+    if (codec_.startup_mode_ == BodyMode::Buffered) {
       user_.onFrame(f);
     } else {
       user_.onBodyChunk(f.header, f.body, true);
@@ -44,7 +46,6 @@ public:
 private:
   ConnectionCodec& codec_;
   FrameSink& user_;
-  BodyMode startup_mode_ = BodyMode::Buffered;
 };
 
 // Observes the end of each response frame to catch the reply to STARTUP.

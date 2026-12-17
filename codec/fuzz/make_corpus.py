@@ -10,7 +10,8 @@ For every connection this writes
     LZ4 segments),
   - the start of the conversation as interleaved records for whole-connection mode (6),
   - for uncompressed v5 captures, small frames as records for the "harness wraps the
-    segments" variant (mode bit 3).
+    segments" variant (mode bit 3),
+  - stream bytes as plain input for the LZ4 compressor (mode bit 4).
 Seeds are capped so they stay under the fuzzer's -max_len.
 """
 import hashlib
@@ -49,9 +50,9 @@ def main():
     os.makedirs(corpus, exist_ok=True)
     n = 0
 
-    def emit(mode, data):
+    def emit(mode, data, seed=7):
         nonlocal n
-        seed = bytes([mode, 7]) + data[:CAP]
+        seed = bytes([mode, seed]) + data[:CAP]
         with open(os.path.join(corpus, hashlib.sha1(seed).hexdigest()), "wb") as f:
             f.write(seed)
         n += 1
@@ -70,6 +71,11 @@ def main():
                 txt = open(os.path.join(path, conn + ".txt")).read()
             except OSError:
                 continue
+            # Compressor mode (mode bit 4): stream bytes as plain input, from two places,
+            # once as they are and once repeated by the harness (chunking-seed bit 7).
+            for stream in (req, resp):
+                emit(0x10, stream[:CAP])
+                emit(0x11, stream[len(stream) // 2:][:CAP // 8], seed=0x80 | 37)
             rq, rs = switch_offset(txt, ">"), switch_offset(txt, "<")
             lz4 = "COMPRESSION=lz4" in txt
             emit(0, req if rq is None else req[:rq])

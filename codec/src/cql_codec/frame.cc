@@ -70,6 +70,35 @@ void appendFrame(Buffer& out, const FrameHeader& h, Bytes body) {
   putBytes(out, body);
 }
 
+bool appendCompressedFrame(Buffer& out, const FrameHeader& h, Bytes plain_body, Compression c) {
+  if (h.version >= 5) {
+    appendFrame(out, h, plain_body);
+    return false;
+  }
+  FrameHeader hh = h;
+  hh.flags = static_cast<uint8_t>(hh.flags & ~FrameFlags::Compression);
+  const bool eligible = c == Compression::Lz4 && !h.is(Opcode::Startup) &&
+                        !h.is(Opcode::Options) && plain_body.size() > 4 &&
+                        plain_body.size() <= kLz4MaxInput;
+  if (eligible) {
+    // Compress straight into `out` behind a placeholder header; undo if it did not help.
+    const size_t start = out.size();
+    out.resize(start + kFrameHeaderSize);
+    putI32(out, static_cast<int32_t>(plain_body.size()));
+    lz4CompressBlock(plain_body, out);
+    const size_t body_size = out.size() - start - kFrameHeaderSize;
+    if (body_size < plain_body.size()) {
+      hh.flags = static_cast<uint8_t>(hh.flags | FrameFlags::Compression);
+      hh.length = static_cast<uint32_t>(body_size);
+      encodeFrameHeader(hh, out.data() + start);
+      return true;
+    }
+    out.resize(start);
+  }
+  appendFrame(out, hh, plain_body);
+  return false;
+}
+
 // ---- CRCs ----
 
 uint32_t crc24(Bytes data) {
@@ -136,31 +165,41 @@ uint32_t crc32Payload(Bytes data) {
 
 // ---- segments ----
 
-void appendSegment(Buffer& out, Bytes payload, bool self_contained, Framing framing) {
-  const uint64_t len = payload.size() & kMaxSegmentPayload;
-  size_t hlen;
-  uint8_t hdr[kSegmentHeaderSizeLz4];
-  if (framing == Framing::SegmentsLz4) {
-    // 17 bits compressed length, 17 bits uncompressed length (0 = stored), 1 bit flag.
-    uint64_t h = len | (self_contained ? uint64_t{1} << 34 : 0);
-    for (int i = 0; i < 5; i++) {
-      hdr[i] = static_cast<uint8_t>(h >> (8 * i));
+void appendSegment(Buffer& out, Bytes payload, bool self_contained, Framing framing,
+                   bool compress) {
+  const size_t start = out.size();
+  const bool lz4 = framing == Framing::SegmentsLz4;
+  const size_t hsize = lz4 ? kSegmentHeaderSizeLz4 : kSegmentHeaderSize;
+  out.resize(start + hsize); // header, filled in below
+  uint64_t len = payload.size() & kMaxSegmentPayload;
+  uint64_t uncompressed = 0; // LZ4 format: 0 means the payload is stored as it is
+  if (lz4 && compress && !payload.empty() && payload.size() <= kMaxSegmentPayload &&
+      lz4CompressBlock(payload, out)) {
+    const size_t clen = out.size() - start - hsize;
+    if (clen < payload.size()) {
+      uncompressed = payload.size();
+      len = clen;
+    } else {
+      out.resize(start + hsize);
     }
-    hlen = 5;
-  } else {
-    uint64_t h = len | (self_contained ? uint64_t{1} << 17 : 0);
-    for (int i = 0; i < 3; i++) {
-      hdr[i] = static_cast<uint8_t>(h >> (8 * i));
-    }
-    hlen = 3;
   }
-  uint32_t c24 = crc24({hdr, hlen});
-  for (int i = 0; i < 3; i++) {
-    hdr[hlen + i] = static_cast<uint8_t>(c24 >> (8 * i));
+  if (uncompressed == 0) {
+    putBytes(out, payload);
   }
-  out.insert(out.end(), hdr, hdr + hlen + 3);
-  putBytes(out, payload);
-  uint32_t c32 = crc32Payload(payload);
+  uint8_t* hdr = out.data() + start;
+  // LZ4 format: 17 bits length on the wire, 17 bits uncompressed length, 1 bit flag.
+  // Uncompressed format: 17 bits length, 1 bit flag.
+  const uint64_t h = lz4 ? len | uncompressed << 17 | (self_contained ? uint64_t{1} << 34 : 0)
+                         : len | (self_contained ? uint64_t{1} << 17 : 0);
+  const size_t dsize = hsize - 3;
+  for (size_t i = 0; i < dsize; i++) {
+    hdr[i] = static_cast<uint8_t>(h >> (8 * i));
+  }
+  const uint32_t c24 = crc24({hdr, dsize});
+  for (size_t i = 0; i < 3; i++) {
+    hdr[dsize + i] = static_cast<uint8_t>(c24 >> (8 * i));
+  }
+  const uint32_t c32 = crc32Payload({out.data() + start + hsize, out.size() - start - hsize});
   for (int i = 0; i < 4; i++) {
     out.push_back(static_cast<uint8_t>(c32 >> (8 * i)));
   }
@@ -176,7 +215,7 @@ void SegmentEncoder::addFrame(const FrameHeader& h, Bytes body) {
     Bytes all(pending_);
     while (!all.empty()) {
       size_t n = std::min(all.size(), kMaxSegmentPayload);
-      appendSegment(out_, all.first(n), false, framing_);
+      appendSegment(out_, all.first(n), false, framing_, compress_);
       all = all.subspan(n);
     }
     pending_.clear();
@@ -185,9 +224,111 @@ void SegmentEncoder::addFrame(const FrameHeader& h, Bytes body) {
 
 void SegmentEncoder::flush() {
   if (!pending_.empty()) {
-    appendSegment(out_, pending_, true, framing_);
+    appendSegment(out_, pending_, true, framing_, compress_);
     pending_.clear();
   }
+}
+
+// ---- LZ4 block compression ----
+
+namespace {
+
+constexpr size_t kLz4MinMatch = 4;
+constexpr size_t kLz4LastLiterals = 5; // the last 5 bytes of a block are always literals
+constexpr size_t kLz4MfLimit = 12;     // no match starts within the last 12 bytes
+constexpr size_t kLz4MaxOffset = 65535;
+constexpr unsigned kLz4HashBits = 12;
+
+uint32_t lz4Load32(const uint8_t* p) {
+  uint32_t v;
+  std::memcpy(&v, p, sizeof v);
+  return v;
+}
+
+// Length bytes that follow a token nibble of 15: `n` is the length minus 15.
+void lz4PutLength(Buffer& out, size_t n) {
+  while (n >= 255) {
+    out.push_back(255);
+    n -= 255;
+  }
+  out.push_back(static_cast<uint8_t>(n));
+}
+
+// One sequence: literals, then a match of `match_len` bytes at `offset` back. match_len 0
+// writes the last sequence of a block, which has literals only.
+void lz4PutSequence(Buffer& out, const uint8_t* literals, size_t lit_len, size_t offset,
+                    size_t match_len) {
+  const size_t ml = match_len != 0 ? match_len - kLz4MinMatch : 0;
+  out.push_back(static_cast<uint8_t>(std::min<size_t>(lit_len, 15) << 4 | std::min<size_t>(ml, 15)));
+  if (lit_len >= 15) {
+    lz4PutLength(out, lit_len - 15);
+  }
+  out.insert(out.end(), literals, literals + lit_len);
+  if (match_len != 0) {
+    out.push_back(static_cast<uint8_t>(offset));
+    out.push_back(static_cast<uint8_t>(offset >> 8));
+    if (ml >= 15) {
+      lz4PutLength(out, ml - 15);
+    }
+  }
+}
+
+} // namespace
+
+// Greedy single pass with a hash table of the most recent position of each 4-byte sequence
+// (the scheme of the reference "fast" compressor, without its tuning). Every position is
+// looked up at most once and bytes covered by a match are skipped, so the work is linear.
+bool lz4CompressBlock(Bytes in, Buffer& out) {
+  const size_t n = in.size();
+  if (n > kLz4MaxInput) {
+    return false;
+  }
+  const uint8_t* const src = in.data();
+  size_t anchor = 0; // start of the literals not yet written
+  if (n > kLz4MfLimit) {
+    uint32_t table[size_t{1} << kLz4HashBits]; // position + 1 of a sequence; 0 = none
+    std::memset(table, 0, sizeof table);
+    const size_t last_start = n - kLz4MfLimit;      // last position a match may start at
+    const size_t match_end = n - kLz4LastLiterals;  // matches end at or before this
+    size_t ip = 0;
+    size_t misses = 0;
+    while (ip <= last_start) {
+      const uint32_t seq = lz4Load32(src + ip);
+      const uint32_t hash = (seq * 2654435761u) >> (32 - kLz4HashBits);
+      const size_t candidate = table[hash];
+      table[hash] = static_cast<uint32_t>(ip + 1);
+      if (candidate == 0 || ip - (candidate - 1) > kLz4MaxOffset ||
+          lz4Load32(src + candidate - 1) != seq) {
+        // Step faster through data that does not compress.
+        ip += 1 + (misses++ >> 6);
+        continue;
+      }
+      misses = 0;
+      size_t ref = candidate - 1;
+      while (ip > anchor && ref > 0 && src[ip - 1] == src[ref - 1]) { // extend backwards
+        ip--;
+        ref--;
+      }
+      size_t len = kLz4MinMatch;
+      while (ip + len < match_end && src[ip + len] == src[ref + len]) {
+        len++;
+      }
+      lz4PutSequence(out, src + anchor, ip - anchor, ip - ref, len);
+      ip += len;
+      anchor = ip;
+    }
+  }
+  lz4PutSequence(out, src + anchor, n - anchor, 0, 0);
+  return true;
+}
+
+bool compressBody(Compression c, Bytes plain, Buffer& out) {
+  if (c != Compression::Lz4 || plain.size() > kLz4MaxInput) {
+    return false;
+  }
+  out.clear();
+  putI32(out, static_cast<int32_t>(plain.size()));
+  return lz4CompressBlock(plain, out);
 }
 
 // ---- decompression ----

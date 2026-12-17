@@ -2,6 +2,7 @@
 #   make            build the static library and the test binary
 #   make test       run all tests against ../fixtures
 #   make test-asan  same, built with ASan + UBSan
+#   make test-lz4-ref  check the LZ4 compressor's output with the system's liblz4
 #   make fuzz       build the libFuzzer harness (needs clang++)
 #   make fuzz-run   build it, seed a corpus from ../fixtures, fuzz for FUZZ_SECONDS
 CXX      ?= g++
@@ -20,7 +21,7 @@ TEST_SRCS := $(wildcard test/*.cc)
 LIB_OBJS  := $(LIB_SRCS:%.cc=$(BUILD)/%.o)
 TEST_OBJS := $(TEST_SRCS:%.cc=$(BUILD)/%.o)
 
-.PHONY: all test test-asan fuzz fuzz-run clean
+.PHONY: all test test-asan test-lz4-ref fuzz fuzz-run clean
 all: $(BUILD)/libcql_codec.a $(BUILD)/codec_test
 
 $(BUILD)/%.o: %.cc $(LIB_HDRS) $(wildcard test/*.h)
@@ -39,6 +40,13 @@ test: $(BUILD)/codec_test
 test-asan:
 	$(MAKE) BUILD=$(BUILD)/asan CXXFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined" \
 		LDFLAGS="-fsanitize=address,undefined" test
+
+# Reads back what the library's LZ4 compressor wrote for every fixture with the reference
+# implementation (the system's liblz4, through python ctypes). Exit status 77: no liblz4.
+test-lz4-ref: $(BUILD)/codec_test
+	@rm -rf $(BUILD)/lz4dump && mkdir -p $(BUILD)/lz4dump
+	CQL_CODEC_DUMP_DIR=$(BUILD)/lz4dump $(BUILD)/codec_test $(FIXTURES) fixtures_round_trip >/dev/null
+	python3 test/lz4_crosscheck.py $(FIXTURES) $(BUILD)/lz4dump
 
 # The fuzzer is built against clang's own libc++: clang 18 cannot parse the C++20 headers
 # of the system libstdc++ (GCC 16). Set FUZZ_STDLIB= to use the default standard library.

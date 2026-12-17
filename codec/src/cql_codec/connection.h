@@ -15,6 +15,11 @@ namespace cql {
 // sends nothing in between, so normally nothing is held back. Once the reply is seen the
 // decoder is resumed; anything it was holding is dispatched by the next onRequestData()
 // call (pass empty data to flush it right away; see requestBacklog()).
+//
+// STARTUP is always buffered by the codec, because it has to be parsed. The caller's sink
+// still receives it in the body mode its onHeader() returned: one onFrame() for Buffered, one
+// onBodyChunk(last = true) holding the whole body for Streamed, however the frame was split
+// across onRequestData() calls.
 class ConnectionCodec {
 public:
   explicit ConnectionCodec(DecoderConfig config = {});
@@ -37,6 +42,8 @@ public:
 
   FrameDecoder& request() { return request_; }
   FrameDecoder& response() { return response_; }
+  const FrameDecoder& request() const { return request_; }
+  const FrameDecoder& response() const { return response_; }
 
 private:
   class RequestTap;
@@ -53,6 +60,9 @@ private:
   uint8_t version_ = 0;
   Compression compression_ = Compression::None;
   bool compression_unknown_ = false;
+  // Body mode the caller's sink chose for the STARTUP frame in progress. Lives here because
+  // the taps are created per onRequestData() call and a frame can span calls.
+  BodyMode startup_mode_ = BodyMode::Buffered;
 };
 
 } // namespace cql

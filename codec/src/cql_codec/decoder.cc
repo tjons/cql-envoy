@@ -88,6 +88,7 @@ Status FrameDecoder::decode(Bytes data, FrameSink& sink) {
   if (!status_.ok()) {
     return status_;
   }
+  received_ += data.size();
   // First finish whatever is stashed, topping it up with just enough input to complete
   // the unit in progress, so that the rest of `data` can be parsed in place.
   while (bufferedBytes() > 0 && !paused_) {
@@ -143,11 +144,16 @@ size_t FrameDecoder::step(Bytes in, FrameSink& sink) {
   switch (state_) {
   case State::LegacyHeader: {
     hdr_ = decodeFrameHeader(in.data());
+    frame_pos_ = FramePosition{pos_, 0, false, 0};
     if (!checkHeader(hdr_, sink)) {
       return 0;
     }
+    frame_pos_.end = pos_ + kFrameHeaderSize + hdr_.length;
+    frame_pos_.end_known = true;
+    pos_ += kFrameHeaderSize;
     const BodyMode mode = sink.onHeader(hdr_);
     if (hdr_.length == 0) {
+      boundary_ = pos_;
       if (mode == BodyMode::Buffered) {
         sink.onFrame(Frame{hdr_, {}, Framing::Legacy});
       } else {
@@ -163,6 +169,8 @@ size_t FrameDecoder::step(Bytes in, FrameSink& sink) {
   }
   case State::LegacyBody: {
     state_ = State::LegacyHeader; // before the callback, so it may switch framing
+    pos_ += hdr_.length;
+    boundary_ = pos_;
     sink.onFrame(Frame{hdr_, in.first(hdr_.length), Framing::Legacy});
     return hdr_.length;
   }
@@ -170,8 +178,10 @@ size_t FrameDecoder::step(Bytes in, FrameSink& sink) {
     const size_t n = std::min<size_t>(remaining_, in.size());
     remaining_ -= static_cast<uint32_t>(n);
     const bool last = remaining_ == 0;
+    pos_ += n;
     if (last) {
       state_ = State::LegacyHeader;
+      boundary_ = pos_;
     }
     sink.onBodyChunk(hdr_, in.first(n), last);
     return n;
@@ -198,6 +208,8 @@ size_t FrameDecoder::step(Bytes in, FrameSink& sink) {
       seg_self_contained_ = (h >> 17) & 1;
     }
     state_ = State::SegPayload;
+    seg_begin_ = pos_;
+    pos_ += hsize;
     return hsize;
   }
   case State::SegPayload: {
@@ -218,15 +230,22 @@ size_t FrameDecoder::step(Bytes in, FrameSink& sink) {
       }
       payload = scratch_;
     }
+    // The header size is taken from the offsets, not from framing_: a callback of this
+    // segment may switch the framing of what follows.
+    const size_t hsize = static_cast<size_t>(pos_ - seg_begin_);
+    const size_t rest = size_t{seg_len_} + kSegmentTrailerSize;
     state_ = State::SegHeader;
+    pos_ += rest;
     processSegment(payload, sink);
     if (status_.ok()) {
-      const size_t hsize =
-          framing_ == Framing::SegmentsLz4 ? kSegmentHeaderSizeLz4 : kSegmentHeaderSize;
-      sink.onSegmentEnd(SegmentInfo{seg_self_contained_, compressed, payload.size(),
-                                    hsize + seg_len_ + kSegmentTrailerSize});
+      const bool boundary = !env_active_;
+      if (boundary) {
+        boundary_ = pos_;
+      }
+      sink.onSegmentEnd(SegmentInfo{seg_self_contained_, compressed, payload.size(), hsize + rest,
+                                    seg_begin_, pos_, boundary});
     }
-    return size_t{seg_len_} + kSegmentTrailerSize;
+    return rest;
   }
   }
   return 0;
@@ -246,6 +265,7 @@ void FrameDecoder::processSegment(Bytes payload, FrameSink& sink) {
         return;
       }
       hdr_ = decodeFrameHeader(payload.data() + pos);
+      frame_pos_ = FramePosition{seg_begin_, pos_, true, static_cast<uint32_t>(pos)};
       if (!checkHeader(hdr_, sink)) {
         return;
       }
@@ -269,6 +289,9 @@ void FrameDecoder::processSegment(Bytes payload, FrameSink& sink) {
   }
 
   // A slice of one large frame.
+  if (!env_active_) {
+    env_begin_ = seg_begin_;
+  }
   env_active_ = true;
   if (!env_has_header_) {
     const size_t take = std::min<size_t>(kFrameHeaderSize - env_hdr_n_, payload.size());
@@ -281,6 +304,7 @@ void FrameDecoder::processSegment(Bytes payload, FrameSink& sink) {
       return;
     }
     hdr_ = decodeFrameHeader(env_hdr_);
+    frame_pos_ = FramePosition{env_begin_, 0, false, 0};
     if (!checkHeader(hdr_, sink)) {
       return;
     }
@@ -299,6 +323,8 @@ void FrameDecoder::processSegment(Bytes payload, FrameSink& sink) {
     env_active_ = false;
     env_has_header_ = false;
     env_hdr_n_ = 0;
+    frame_pos_.end = pos_;
+    frame_pos_.end_known = true;
   }
   if (env_mode_ == BodyMode::Streamed) {
     if (last || !payload.empty()) {

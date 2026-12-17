@@ -31,11 +31,47 @@ struct Frame {
   Framing framing; // framing the frame arrived in
 };
 
+// ---- stream offsets ----
+//
+// Every FrameDecoder numbers the bytes of its direction: offset 0 is the first byte ever
+// passed to decode(), offset N is the position after N bytes. Offsets are a property of the
+// byte stream alone. They do not depend on how the input was cut into decode() calls, on the
+// body mode, or on pause(): only the moment at which a callback fires depends on those.
+// Bytes passed to a decoder that has already failed are not counted.
+
 struct SegmentInfo {
   bool self_contained;
   bool compressed;     // payload was LZ4-compressed on the wire
   size_t payload_size; // uncompressed payload size
   size_t wire_size;    // header + payload as sent + CRC32 trailer
+  // The segment occupies the stream offsets [wire_begin, wire_end): wire_begin is its first
+  // header byte, wire_end is one past its CRC32 trailer (wire_begin + wire_size).
+  uint64_t wire_begin = 0;
+  uint64_t wire_end = 0;
+  // True if no frame is partially delivered at wire_end, so that the stream may be cut, or
+  // other segments inserted, at that offset. Always true for a self-contained segment; for
+  // one that is not self-contained, true only if it holds the end of its frame.
+  bool boundary = false;
+};
+
+// Where the frame most recently started lies in the stream (FrameDecoder::framePosition()).
+struct FramePosition {
+  // Legacy framing: the frame's own bytes are [begin, end), the 9-byte header first, and
+  // end = begin + 9 + header.length. `end` is known from the header alone, so it is already
+  // set in onHeader(), also for a Streamed body of which nothing has arrived yet.
+  //
+  // v5 segments: a frame travels inside segment payloads (which may be compressed) and has
+  // no byte range of its own. `begin` is the wire_begin of the segment that holds the
+  // frame's first header byte, `end` the wire_end of the segment that holds its last byte.
+  // For a frame inside a self-contained segment both are that segment's and are set in
+  // onHeader(). For a frame that spans segments `end` is unknown (end_known == false,
+  // end == 0) until the callback that delivers the end of the frame.
+  uint64_t begin = 0;
+  uint64_t end = 0;
+  bool end_known = false;
+  // v5 only: offset of the frame's first header byte inside the uncompressed payload of
+  // the segment at `begin`. Zero in legacy framing and for a frame that spans segments.
+  uint32_t payload_offset = 0;
 };
 
 // Callbacks run synchronously inside FrameDecoder::decode(). All spans are views into the
@@ -99,8 +135,37 @@ public:
   Direction direction() const { return direction_; }
   // Bytes received but not yet dispatched (a partial unit, or anything held by pause()).
   size_t bufferedBytes() const { return stash_.size() - stash_pos_; }
+
+  // ---- stream offsets (see "stream offsets" above) ----
+
+  // Total number of bytes passed to decode(), i.e. the offset of the next byte to arrive.
+  uint64_t bytesReceived() const { return received_; }
+  // Offset up to which the stream has been dispatched. Between decode() calls this equals
+  // bytesReceived() - bufferedBytes(). Inside a callback it is the end of the bytes that
+  // callback accounts for: legacy framing: the end of the header in onHeader(), of the chunk
+  // in onBodyChunk(), of the frame in onFrame(); v5: the end of the segment being processed,
+  // in every callback that segment causes. Not meaningful once the decoder has failed.
+  uint64_t bytesConsumed() const { return pos_; }
+  // The greatest offset <= bytesConsumed() at which no frame and no segment is partially
+  // delivered: a legal place to end the stream, or to insert complete frames (legacy) or
+  // complete segments (v5) of one's own. Starts at 0. Legacy framing: the end of the last
+  // complete frame. v5: the end of the last segment after which no multi-segment frame is
+  // in progress; the end of a frame inside a segment that holds further frames is not such
+  // a point. It advances immediately before the callback that delivers the end of a legacy
+  // frame, and immediately before onSegmentEnd() in v5. It stays valid after a failure:
+  // everything before it was well-formed.
+  //
+  // Whatever is inserted at this offset must use the framing of the bytes that follow it.
+  // Between decode() calls that is framing(). Inside a callback it may not be known yet:
+  // ConnectionCodec switches to segments right after the callback that ends the reply to
+  // STARTUP, at exactly this kind of offset.
+  uint64_t lastBoundary() const { return boundary_; }
+  // Position of the frame most recently started (the one lastHeader() describes). Valid
+  // from that frame's onHeader() on; `begin` is also set when the header was refused.
+  const FramePosition& framePosition() const { return frame_pos_; }
+
   // True if the stream could end here cleanly: no partial frame, segment or multi-segment
-  // frame is pending.
+  // frame is pending. Equivalent to lastBoundary() == bytesReceived().
   bool atBoundary() const;
 
 private:
@@ -121,6 +186,13 @@ private:
 
   Buffer stash_; // undispatched input
   size_t stash_pos_ = 0;
+
+  uint64_t received_ = 0;  // bytes passed to decode()
+  uint64_t pos_ = 0;       // stream offset of the next byte to dispatch
+  uint64_t boundary_ = 0;  // see lastBoundary()
+  uint64_t seg_begin_ = 0; // offset of the current segment's header
+  uint64_t env_begin_ = 0; // offset of the segment that started the multi-segment frame
+  FramePosition frame_pos_;
 
   FrameHeader hdr_;       // frame in progress (legacy body, or multi-segment frame)
   uint32_t remaining_ = 0; // LegacyStream: body bytes still to come
