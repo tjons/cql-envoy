@@ -11,7 +11,12 @@ SHELL := /bin/bash
 TF_DIR     := hetzner/tf-cql-build
 INVENTORY  := ansible/cql-build/cql-build.ini
 PLAYBOOK   := ansible/build/build_node.yml
-ANSIBLE    := ansible-playbook -i $(INVENTORY) --ssh-common-args='-o StrictHostKeyChecking=accept-new'
+# ansible comes from .venv (`make venv`): Fedora 45's Python needs ansible-core
+# >= 2.22.1, newer than this laptop's system package.
+VENV       := $(abspath .venv)
+PLAYBOOK_BIN := $(VENV)/bin/ansible-playbook
+export ANSIBLE_COLLECTIONS_PATH := $(VENV)/collections
+ANSIBLE    := $(PLAYBOOK_BIN) -i $(INVENTORY) --ssh-common-args='-o StrictHostKeyChecking=accept-new'
 
 # Exports TF_VAR_hcloud_token and the AWS_* keys for the state bucket. Defaults
 # to the inf project's file; override with `make ENV_FILE=/path/to/.env ...`.
@@ -25,13 +30,18 @@ HOST     = $(shell awk '/^\[build_nodes\]/{getline; print; exit}' $(INVENTORY) 2
 SSH_PORT = $(shell sed -n 's/^ansible_port=//p' $(INVENTORY) 2>/dev/null)
 SSH      = ssh -p $(SSH_PORT) -o StrictHostKeyChecking=accept-new
 
-.PHONY: help fmt lint plan up inventory configure ssh ssh-root push-repo \
+.PHONY: help venv fmt lint plan up inventory configure ssh ssh-root push-repo \
         build-dev build-contrib sessions down destroy
 
 help: ## Show this help
 	@grep -hE '^[a-z-]+:.*##' $(MAKEFILE_LIST) \
 	  | sed -E 's/:.*## /\t/' \
 	  | awk -F'\t' '{printf "  \033[1m%-14s\033[0m %s\n", $$1, $$2}'
+
+venv: ## Create .venv with ansible-core and the collections the playbook uses
+	python3 -m venv $(VENV)
+	$(VENV)/bin/pip -q install 'ansible-core==2.22.1'
+	$(VENV)/bin/ansible-galaxy collection install ansible.posix community.general -p $(VENV)/collections
 
 fmt: ## Format the tofu files in place
 	tofu -chdir=$(TF_DIR) fmt -list=true
@@ -43,7 +53,7 @@ lint: ## fmt check, tofu validate, playbook syntax (no credentials, no side effe
 	[ -d $(TF_DIR)/.terraform ] || tofu -chdir=$(TF_DIR) init -backend=false -input=false >/dev/null
 	tofu -chdir=$(TF_DIR) validate
 	@echo "==> ansible syntax"
-	ansible-playbook -i localhost, --syntax-check $(PLAYBOOK)
+	$(PLAYBOOK_BIN) -i localhost, --syntax-check $(PLAYBOOK)
 	@echo "==> shell syntax"
 	bash -n $(TF_DIR)/gen-inventory.sh
 	if command -v ansible-lint >/dev/null 2>&1; then ansible-lint $(PLAYBOOK); else echo "    ansible-lint not installed, skipped"; fi

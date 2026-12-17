@@ -73,6 +73,9 @@ if (( dry_run )); then
 fi
 
 echo "deleting server ${server_id}: ${reason}"
+# The journal dies with the server; leave a record on the cache volume.
+mkdir -p "$CACHE_MOUNT/logs" 2>/dev/null &&
+  echo "$(date -u +%FT%TZ) cql-idle-reaper deleting server ${server_id}: ${reason}" >> "$CACHE_MOUNT/logs/reaper.log" || true
 wall "cql-idle-reaper: deleting this server now (${reason})" 2>/dev/null || true
 
 # Leave the cache filesystem clean; the delete itself is a hard power-off.

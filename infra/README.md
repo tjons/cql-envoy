@@ -14,11 +14,9 @@ First applied 2026-12-17; see "First run" at the bottom for what happened.
 - `tofu`, `ansible-playbook` (with the `ansible.posix` and `community.general`
   collections, which the full `ansible` package includes), `rsync`.
   ansible-core must be new enough for the image's Python: Fedora 45 ships
-  Python 3.15, on which every module from ansible-core 2.21.3 crashes
-  (`module 'dataclasses' has no attribute '_is_type'`, seen as "Wait for SSH"
-  timing out). 2.22.1 works (verified 2026-12-17), e.g. from a venv:
-  `python3 -m venv ~/.venvs/ansible && ~/.venvs/ansible/bin/pip install ansible-core==2.22.1`,
-  then `PATH=~/.venvs/ansible/bin:$PATH ANSIBLE_COLLECTIONS_PATH=<dir holding ansible_collections> make configure`.
+  Python 3.15, on which ansible-core 2.21.3 crashes in every module. Run
+  `make venv` once; it installs ansible-core 2.22.1 and the collections into
+  `infra/.venv`, which the Makefile uses.
 - An env file exporting `TF_VAR_hcloud_token`, `AWS_ACCESS_KEY_ID`,
   `AWS_SECRET_ACCESS_KEY` and `AWS_DEFAULT_REGION`. The Makefile sources
   `../../inf/hetzner/tf-spectra/.env` by default; use
