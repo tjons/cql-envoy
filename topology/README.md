@@ -1,7 +1,8 @@
 # cql_topology
 
 Topology rewriter for mirrored mode (PLAN.md §4.4, §4.5): makes every Cassandra node appear
-to drivers as `VIP:<that node's port>` and hides nodes service discovery does not list.
+to drivers at the endpoint the proxy advertises for it (by default an address of its own on
+one shared port) and hides nodes service discovery does not list.
 C++20, standard library plus `inet_pton`/`inet_ntop`, no Envoy dependencies. Builds against
 the codec sources in `../codec/src`.
 
@@ -12,7 +13,7 @@ make                 # build/libcql_topology.a, build/libcql_codec.a, build/topo
 make test            # all tests, against ../fixtures
 make test-asan       # same, with ASan + UBSan
 make test-tsan       # same, with TSan (clang++ and its libc++; no libtsan for g++ here)
-build/topology_test ../fixtures tracker_events     # one test (substring match)
+build/topology_test ../fixtures per_node_events     # one test (substring match)
 ```
 
 `fixtures_*` tests replay every `connNN.request.bin` / `connNN.response.bin` pair under
@@ -34,12 +35,19 @@ rewritten per driver and version, plus every statement the classifier matched.
 ```cpp
 using namespace cql::topology;
 
-// Control plane: VIP, contact port, host_id -> port. Optionally each node's real native
-// endpoint (EDS has it), which lets events be rewritten before any peers row was seen.
+// Control plane: the contact endpoint clients configure, and host_id -> advertised
+// endpoint. Address-per-node: every node has an address of its own, all on one port.
+// Optionally each node's real native endpoint (EDS has it), which lets events be rewritten
+// before any peers row was seen.
 TopologySnapshot::Nodes nodes;
-nodes[*HostId::parse("…")] = {19001, Endpoint{*IpAddress::parse("10.1.0.1"), 9042}};
-auto state = std::make_shared<TopologyState>(
-    TopologySnapshot::make(*IpAddress::parse("192.0.2.10"), 9042, nodes, &error));
+NodeConfig node;
+node.address = *IpAddress::parse("192.0.2.11");              // advertised address
+node.port = 9042;                                            // advertised port
+node.native = Endpoint{*IpAddress::parse("10.1.0.1"), 9042}; // optional
+nodes[*HostId::parse("…")] = node;
+auto snapshot = TopologySnapshot::make(*IpAddress::parse("192.0.2.10"), 9042, nodes, &error);
+if (!snapshot->addressPerNode()) { /* warn: unusable for gocql and Node clients */ }
+auto state = std::make_shared<TopologyState>(snapshot);
 state->setSnapshot(new_snapshot);            // any thread, any time
 
 // One per client connection, on that connection's thread.
@@ -65,7 +73,8 @@ Outcome o = tracker.onResponse(header, body, new_body);
 `Outcome` also reports rows dropped (hidden / unknown), cells changed, and the flags
 `port_not_conveyed`, `unfiltered`, `local_unmapped`, `metadata_mismatch`.
 `tracker.sawLegacyPeers() && !tracker.sawPeersV2()` identifies a client that only reads the
-legacy table and so cannot learn node ports (PLAN §4.5: recommend collapsed mode).
+legacy table (the Node driver). It learns addresses but no ports, so it works exactly when
+`snapshot->allOnContactPort()` holds.
 
 Rewritten frames keep version, stream, opcode and flags; tracing id, warnings and custom
 payload are re-emitted byte for byte, as are result metadata, paging state and the v5
@@ -108,12 +117,36 @@ request beyond the bound is `Reject`ed rather than let through unrewritten. The 
 (`max_prepared`, 64) and the address directory (`max_learned_hosts`, 4096) refuse new
 entries when full; a PREPARED that cannot be registered is `Fail`.
 
+**The node map.** `TopologySnapshot` holds the contact endpoint and, per visible host_id, a
+`NodeConfig`: advertised `address` and `port`, optionally the real `native` endpoint.
+
+- *Address-per-node* (the default, PLAN §4.4): each node has its own advertised address,
+  all on the contact port; the contact address is separate.
+- *Port-per-node*: leave `NodeConfig::address` empty. It then means the contact address, and
+  nodes differ by port. Usable by Python and Java only.
+- Mixed maps are expressible; each node is simply advertised where the map says.
+
+`make` refuses what no driver can use: a missing contact address, a zero port, an
+unspecified node address, two nodes at the same advertised address and port (drivers key
+hosts by endpoint; Python drops the second with a warning), and a node advertised at exactly
+the contact address and port (Java ignores a peers row whose endpoint equals its control
+connection's, JAVA-2303, so that node would vanish for every client whose control
+connection landed elsewhere).
+
+Nodes that share an address and differ only by port are *accepted, not refused*, because
+port-per-node has to stay expressible. The snapshot reports it instead:
+`addressPerNode()` is false when two nodes share an address or a node uses the contact
+address. gocql's host policies compare hosts by connect IP alone and collapse such nodes
+into one; the Node driver has no per-node port at all. The library cannot know which
+drivers connect, so warning or refusing is the caller's decision. `allOnContactPort()`
+says whether legacy-only clients can reach every node.
+
 **Which columns.** By name and type, in whatever subset the query selected:
 
 | Column | Tables | Treatment |
 |---|---|---|
-| `rpc_address`, `native_address` (inet) | all | → VIP |
-| `native_port`, `rpc_port` (int) | `peers_v2`, `local` | → the node's port |
+| `rpc_address`, `native_address` (inet) | all | → the node's advertised address |
+| `native_port`, `rpc_port` (int) | `peers_v2`, `local` | → the node's advertised port |
 | `host_id` | all | untouched; identifies the node |
 | `peer`, `broadcast_address` (inet) | all | untouched; used to identify the node |
 | everything else, and null cells | all | untouched |
@@ -121,33 +154,33 @@ entries when full; a PREPARED that cannot be registered is `Fail`.
 **`peer` is not rewritten.** It is the internode address and the partition key of both
 peers tables. Java looks single nodes up with `… WHERE peer = :address [and peer_port =
 :port]`, sending back the value it read, so the value must stay the one Cassandra knows;
-gocql keys its IP-to-host map on `peer` / `broadcast_address`, so giving every node the VIP
-there would collapse all hosts into one entry; Python only stores it as
+gocql keys its IP-to-host map on `peer` / `broadcast_address`; Python only stores it as
 `broadcast_address`. No driver connects to it once `rpc_address` / `native_address` is
 valid, which it always is after the rewrite. The price: internode addresses (`peer`,
-`preferred_ip`, `broadcast_address`, `listen_address`) remain visible to clients.
+`preferred_ip`, `broadcast_address`, `listen_address`) remain visible to clients. See
+"gocql" below for what this costs gocql and what the alternative would be.
 
-**`system.local` carries `VIP:<port of the node this connection reached>`**, not the
-contact port. All three drivers keep the contact endpoint for the control node's
-connections and ignore this address for connecting, but Java stores it as that node's
+**`system.local` carries the advertised endpoint of the node this connection reached**, not
+the contact endpoint. Every driver tested keeps the contact endpoint for the control node's
+connections and ignores this address for connecting, but Java stores it as that node's
 broadcast RPC address and matches events against it. Giving the node the same identity it
-has in every other connection's `peers_v2` keeps events and results consistent. The local
+has in every other connection's peers rows keeps events and results consistent. The local
 row is never dropped (every driver needs exactly one). If the node cannot be mapped
-(host_id absent from the snapshot, or not determinable) the row gets the contact port and
-`local_unmapped` is set; the filter may prefer to close such a connection.
-
-**Ports must be unique per node**, and `TopologySnapshot::make` refuses a snapshot where
-two nodes share one: drivers key hosts by address and port (Python drops the second host
-with a warning). The contact port may equal a node's port only if it always reaches that
-node: Java ignores a peers row whose address and port equal the control connection's
-endpoint (JAVA-2303), so a balanced contact port that doubles as node A's port would hide A
-from every client whose control connection landed elsewhere.
+(host_id absent from the snapshot, or not determinable) the row gets the contact address
+and port and `local_unmapped` is set; the filter may prefer to close such a connection.
 
 **Legacy `system.peers`** is filtered exactly like `peers_v2` (Java reads it for schema
-agreement and warns on rows whose host_id it does not know) and `rpc_address` → VIP. It has
-no port column, so `port_not_conveyed` is set. Java and gocql read the legacy table
-routinely alongside `peers_v2`, so the flag alone does not identify a legacy-only client;
-use `sawLegacyPeers() && !sawPeersV2()`.
+agreement and warns on rows whose host_id it does not know) and `rpc_address` becomes the
+node's advertised address. The table has no port column. A client that takes its hosts from
+it dials every peer on the single port it was configured with, which is the port of the
+contact point it was given: the Node driver uses its one `protocolOptions.port` for every
+host. So with every node advertised on the contact port (address-per-node) the legacy
+table conveys the node completely. `port_not_conveyed` is set only when a legacy result
+hands out the address of a node whose advertised port differs from the contact port; in
+port-per-node maps that is every such result. Java and gocql read the legacy table
+routinely alongside `peers_v2`, so the flag matters only for a connection where
+`sawLegacyPeers() && !sawPeersV2()`. (A client configured with a port other than the
+snapshot's contact port is outside what the library can see.)
 
 **Rows without `host_id`.** The node is found by address instead: the snapshot's configured
 native endpoints, then the learned directory by `rpc_address`/`native_address` (+ port),
@@ -170,7 +203,8 @@ later sit behind a thread-local slot if the locks ever show up in profiles.
 **Events.** `TOPOLOGY_CHANGE` and `STATUS_CHANGE` name a node by native address and port.
 The host is found through the snapshot's native endpoints or the directory, then:
 
-- visible → address and port become `VIP:<node port>`, the same values `peers_v2` gives;
+- visible → address and port become the node's advertised endpoint, the same values the
+  peers rows give;
 - not visible → dropped;
 - address unknown → dropped.
 
@@ -183,10 +217,50 @@ this gap once EDS knows the node. Also dropped: an event that arrives before EDS
 node; when the snapshot later gains a host the filter should emit a synthetic `NEW_NODE`
 (not built here; `serializeEvent` in the codec is enough to build one).
 
-`EventAddressMode::KeepOriginal` forwards events for visible nodes unchanged. gocql matches
-events by IP against `peer` / `broadcast_address`, which are not rewritten, so for gocql
-rewritten events never match a host (`UP` triggers a ring refresh, `DOWN` is ignored)
-while original ones match exactly.
+**Event mode per driver** (`TrackerOptions::event_addresses`, one tracker per connection).
+The two modes are unchanged by address-per-node; what changed is that `Rewrite` now names a
+distinct address per node.
+
+| Driver | Matches events against | Mode |
+|---|---|---|
+| Python, Java | `native_address:native_port` as read from the peers rows | `Rewrite` |
+| Node | the address, with its own configured port | `Rewrite` (needs address-per-node) |
+| gocql | IP only, against `peer` (peers rows) / `broadcast_address` (local row) | `KeepOriginal` |
+
+`KeepOriginal` forwards events for visible nodes exactly as Cassandra sent them (hidden and
+unknown nodes are still dropped). Which driver a connection belongs to is the caller's
+call; STARTUP `DRIVER_NAME` is only a hint.
+
+**gocql.** Three facts from the v2.2.0 source: the ring's IP map is keyed by `peer` /
+`broadcast_address` (`ring.go` `hostIPToUUID`, `HostInfo.nodeToNodeAddress`); `handleNodeUp`
+/ `handleNodeDown` look the event IP up in that map and ignore the port (`events.go`); and
+when a host's pool cannot connect, `fillingStopped` calls
+`handleNodeDown(host.ConnectAddress(), port)` (`connectionpool.go`), a lookup of the
+*connect* address in the map keyed by the *internode* address. Directly connected, both are
+normally the same IP. Behind any rewrite the connect address is the advertised one, so:
+
+| | `peer` kept, `KeepOriginal` events (recommended) | `peer` kept, `Rewrite` events | `peer` → advertised address (not implemented) |
+|---|---|---|---|
+| Cassandra reports the node DOWN | event IP matches `peer` (if the node's native and internode IPs are equal, as when connected directly): host marked down, pool removed, policies told | no match: ignored | would match |
+| Cassandra reports UP | matches: pool refilled | no match: ring refresh | would match |
+| gocql's own connect failure (`fillingStopped`) | **no match: host is never marked down by this path** | same | would match: host marked down, retried by the reconnect ticker |
+
+With `KeepOriginal`, a node that Cassandra itself sees as down is handled as when connected
+directly. What is lost is gocql's own detection: if only the path through the proxy to a
+node fails, the host stays "up" in the policies, each query plan that selects it gets no
+connection from the pool (`Pick` returns nil and starts another fill) and moves on to the
+next host, and it recovers by itself once connects succeed. No `HostDown` is delivered and
+token-aware routing keeps trying that replica first.
+
+The only rewrite that would make gocql's own detection work is `peer` → the node's
+advertised address, so that the map key equals the connect address; `Rewrite` events would
+then match too. It is possible only under address-per-node (with one shared address every
+host would get the same key), and only on connections known to be gocql: Java sends `peer`
+back to Cassandra in `WHERE peer = …`, which would then find nothing unless requests were
+translated back as well. The control node would still not match (its connect address is
+the contact address, its key `broadcast_address`). **This is not implemented and the
+decision not to rewrite `peer` stands**; it is an experiment worth running against real
+gocql before changing anything. Until then `KeepOriginal` is the route for gocql.
 
 ## Not handled
 

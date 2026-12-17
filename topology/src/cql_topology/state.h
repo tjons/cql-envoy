@@ -26,30 +26,44 @@
 
 namespace cql::topology {
 
-// One visible Cassandra node.
+// One visible Cassandra node, and where clients are told to reach it.
 struct NodeConfig {
-  // Port on the VIP that reaches this node.
+  // Advertised port: what clients dial to reach this node through the proxy.
   uint16_t port = 0;
   // Optional: the node's real native-transport endpoint (what Cassandra puts in
   // peers_v2.native_address / native_port and in EVENT frames). EDS knows it. When given,
   // events for the node can be rewritten before any peers row has been seen.
   std::optional<Endpoint> native;
+  // Advertised address. Address-per-node (the default deployment, PLAN.md §4.4): each node
+  // has an address of its own here and all share one port. Left empty it means "the
+  // contact address", which gives the single-address, port-per-node map.
+  IpAddress address;
 };
 
-// What the control plane supplies: the VIP, the contact port and host_id -> port for every
-// node service discovery lists. A host_id that is absent is "not visible". Immutable.
+// What the control plane supplies: the contact endpoint clients configure, and
+// host_id -> advertised endpoint for every node service discovery lists. A host_id that is
+// absent is "not visible". Immutable.
 class TopologySnapshot {
 public:
   using Nodes = std::unordered_map<HostId, NodeConfig, HostIdHash>;
 
-  // Returns nullptr and sets *error when the configuration is unusable: no VIP, a zero
-  // port, or two nodes sharing a port (drivers key hosts by address:port, so two nodes on
-  // one VIP port would collapse into one host).
-  static std::shared_ptr<const TopologySnapshot> make(IpAddress vip, uint16_t contact_port,
-                                                      Nodes nodes, std::string* error = nullptr);
+  // Returns nullptr and sets *error when the configuration is unusable:
+  //   - no contact address, or a zero port anywhere;
+  //   - two nodes with the same advertised address and port (drivers key hosts by endpoint,
+  //     so the two would be one host);
+  //   - a node advertised at exactly the contact address and port (Java drops a peer whose
+  //     endpoint equals its control connection's, JAVA-2303).
+  // Nodes that share an address and differ only by port are accepted: that is port-per-node,
+  // which Python and Java can use and gocql and Node cannot. See addressPerNode().
+  static std::shared_ptr<const TopologySnapshot> make(IpAddress contact_address,
+                                                      uint16_t contact_port, Nodes nodes,
+                                                      std::string* error = nullptr);
 
-  const IpAddress& vip() const { return vip_; }
+  const IpAddress& contactAddress() const { return contact_address_; }
   uint16_t contactPort() const { return contact_port_; }
+  // Older name of contactAddress(), from when every node was advertised at one VIP.
+  const IpAddress& vip() const { return contact_address_; }
+  // Every node as stored: `address` is always filled in.
   const Nodes& nodes() const { return nodes_; }
   // nullptr when the node is not visible.
   const NodeConfig* find(const HostId& id) const;
@@ -57,11 +71,23 @@ public:
   // any port.
   std::optional<HostId> findByNative(const IpAddress& address, int32_t port) const;
 
+  // True if no two nodes share an advertised address and none uses the contact address.
+  // False means some hosts differ only by port. Drivers that tell hosts apart by address
+  // alone must not be pointed at such a map: gocql's host policies collapse them into one
+  // host, and the Node driver dials every peer on its one configured port. A caller should
+  // warn, or refuse, according to which drivers it serves.
+  bool addressPerNode() const { return address_per_node_; }
+  // True if every node is advertised on the contact port. Only then can a client that
+  // reads legacy system.peers alone (no port column) reach every node.
+  bool allOnContactPort() const { return all_on_contact_port_; }
+
 private:
   TopologySnapshot() = default;
-  IpAddress vip_;
+  IpAddress contact_address_;
   uint16_t contact_port_ = 0;
   Nodes nodes_;
+  bool address_per_node_ = true;
+  bool all_on_contact_port_ = true;
   std::unordered_multimap<IpAddress, std::pair<int32_t, HostId>, IpAddressHash> by_native_;
 };
 

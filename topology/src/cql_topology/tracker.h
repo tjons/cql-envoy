@@ -71,7 +71,8 @@ public:
 
   size_t pendingCount() const { return pending_.size(); }
   // Whether this connection has read each peers table. A client that reads system.peers
-  // and never system.peers_v2 learns no node ports and cannot work in mirrored mode.
+  // and never system.peers_v2 (the Node driver) learns node addresses but no ports: it
+  // works only with a snapshot for which allOnContactPort() holds.
   bool sawPeersV2() const { return saw_peers_v2_; }
   bool sawLegacyPeers() const { return saw_legacy_peers_; }
 

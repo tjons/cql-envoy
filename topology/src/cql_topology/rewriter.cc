@@ -12,8 +12,8 @@ constexpr uint16_t kTypeInet = 0x0010;
 enum class Role : uint8_t {
   Other,
   HostId,    // host_id
-  Address,   // rpc_address, native_address: where clients connect -> VIP
-  Port,      // rpc_port, native_port -> node port
+  Address,   // rpc_address, native_address: where clients connect -> advertised address
+  Port,      // rpc_port, native_port -> advertised port
   Internode, // peer, broadcast_address: kept, used to identify the node
 };
 
@@ -71,7 +71,6 @@ bool rewriteRows(Table table, std::span<const ColumnRef> columns, const Rows& ro
   // Without any identifying column a peers row cannot be attributed to a node.
   const bool attributable = has_host_id || has_address || has_internode;
 
-  const Bytes vip = ctx.snapshot.vip().bytes();
   Buffer out;
   out.reserve(rows.row_data.size() + 16);
   int32_t kept = 0;
@@ -144,6 +143,8 @@ bool rewriteRows(Table table, std::span<const ColumnRef> columns, const Rows& ro
     }
 
     const NodeConfig* node = host ? ctx.snapshot.find(*host) : nullptr;
+    // Where this row's node is advertised.
+    Bytes address = ctx.snapshot.contactAddress().bytes();
     int32_t port = 0;
     bool rewrite = true;
     if (peers) {
@@ -159,12 +160,15 @@ bool rewriteRows(Table table, std::span<const ColumnRef> columns, const Rows& ro
         changed = true;
         continue;
       } else {
+        address = node->address.bytes();
         port = node->port;
       }
     } else if (node != nullptr) {
+      address = node->address.bytes();
       port = node->port;
     } else {
       // The local row cannot be dropped: every driver needs exactly one.
+      // It gets the contact endpoint, which is at least where this client connected.
       port = ctx.snapshot.contactPort();
       outcome.local_unmapped = true;
     }
@@ -173,13 +177,13 @@ bool rewriteRows(Table table, std::span<const ColumnRef> columns, const Rows& ro
     for (size_t i = 0; i < ncols; i++) {
       const Value& cell = cells[i];
       if (rewrite && cell.hasData() && roles[i] == Role::Address) {
-        putI32(out, static_cast<int32_t>(vip.size()));
-        putBytes(out, vip);
-        if (!sameBytes(cell.data, vip)) {
+        putI32(out, static_cast<int32_t>(address.size()));
+        putBytes(out, address);
+        if (!sameBytes(cell.data, address)) {
           outcome.cells_rewritten++;
           changed = true;
         }
-        if (table == Table::Peers) {
+        if (table == Table::Peers && port != ctx.snapshot.contactPort()) {
           outcome.port_not_conveyed = true;
         }
       } else if (rewrite && cell.length == 4 && roles[i] == Role::Port) {
@@ -234,7 +238,7 @@ Outcome rewriteNodeEvent(const Event& event, const TopologySnapshot& snapshot,
   if (mode == EventAddressMode::KeepOriginal) {
     return o;
   }
-  node.address = snapshot.vip().bytes();
+  node.address = cfg->address.bytes();
   node.port = cfg->port;
   if (sameBytes(node.address, event.node.address) && node.port == event.node.port) {
     return o;

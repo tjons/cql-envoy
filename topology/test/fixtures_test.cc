@@ -240,18 +240,38 @@ const Inventory& inventory() {
   return inv;
 }
 
-// host_id -> VIP port: 19000 + the last octet of the node's address, +1000 per further
-// host_id seen at the same address (captures taken from rebuilt clusters).
-TopologySnapshot::Nodes nodePorts(const std::set<std::string>& hidden_addresses = {}) {
+enum class Layout {
+  AddressPerNode,   // 10.200.1.<n>:9042 per node, the default deployment
+  AddressPerNode6,  // 2001:db8:1::<n>, port 9042
+  PortPerNode,      // the contact address, port 19000 + n
+};
+
+// host_id -> advertised endpoint. n is the last octet of the node's real address, plus 100
+// per further host_id seen at that address (captures taken from rebuilt clusters).
+TopologySnapshot::Nodes nodeMap(Layout layout, const std::set<std::string>& hidden_addresses = {}) {
   TopologySnapshot::Nodes nodes;
   std::map<std::string, int> seen;
   for (const auto& [id, address] : inventory().hosts) {
     const std::string a = address.toString();
-    const int nth = seen[a]++;
+    const int n = address.bytes().back() + 100 * seen[a]++;
     if (hidden_addresses.count(a)) {
       continue;
     }
-    nodes[id] = {static_cast<uint16_t>(19000 + address.bytes().back() + 1000 * nth), std::nullopt};
+    NodeConfig node;
+    switch (layout) {
+    case Layout::AddressPerNode:
+      node.port = 9042;
+      node.address = *IpAddress::parse("10.200.1." + std::to_string(n));
+      break;
+    case Layout::AddressPerNode6:
+      node.port = 9042;
+      node.address = *IpAddress::parse("2001:db8:1::" + std::to_string(n));
+      break;
+    case Layout::PortPerNode:
+      node.port = static_cast<uint16_t>(19000 + n);
+      break;
+    }
+    nodes[id] = node;
   }
   return nodes;
 }
@@ -261,6 +281,7 @@ TopologySnapshot::Nodes nodePorts(const std::set<std::string>& hidden_addresses 
 struct Stats {
   int connections = 0, frames = 0, replaced = 0, rows_dropped = 0, cells = 0, local_unmapped = 0;
   int compressed_bodies = 0, lz4_segment_conns = 0, unsupported_version_frames = 0;
+  int port_not_conveyed = 0; // legacy peers results flagged
   std::map<std::string, int> by_key; // "driver v4 system.peers_v2" -> replaced results
   std::map<std::string, int> dropped_by_table;
   std::map<std::string, std::set<std::string>> queries; // driver -> matched statements
@@ -353,7 +374,6 @@ std::string where(const Conn& c, const Rec& r) {
 
 // Checks one connection's replay against the oracle. `snapshot` is what the tracker used.
 void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, Stats& stats) {
-  const Bytes vip = snapshot.vip().bytes();
   std::vector<Rec> expected; // frames the rewritten stream must decode to
   for (size_t i = 0; i < c.responses.size(); i++) {
     const Rec& r = c.responses[i];
@@ -365,6 +385,8 @@ void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, S
     std::vector<std::vector<Value>> rows;
     std::vector<int> keep; // indexes into rows
     std::vector<int32_t> ports;
+    std::vector<IpAddress> addresses; // advertised address expected in each kept row
+    bool legacy_port_lost = false;
     if (r.header.is(Opcode::Result) && r.header.version <= kMaxVersion) {
       CHECK_MSG(parseResultFrame(r.header, r.body, c.compression, orig), where(c, r));
       if (orig.ok && orig.result.kind == ResultKind::Rows) {
@@ -394,9 +416,12 @@ void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, S
         }
         keep.push_back(static_cast<int>(n));
         ports.push_back(node ? node->port : snapshot.contactPort());
+        addresses.push_back(node ? node->address : snapshot.contactAddress());
         for (size_t col = 0; col < rows[n].size(); col++) {
           const std::string_view name = in.metadata.columns[col].name;
           must_change |= rows[n][col].hasData() && (isAddressColumn(name) || isPortColumn(name));
+          legacy_port_lost |= table == Table::Peers && rows[n][col].hasData() && isAddressColumn(name) &&
+                              ports.back() != snapshot.contactPort();
         }
       }
     }
@@ -417,7 +442,8 @@ void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, S
     CHECK(o.table == table);
     CHECK_EQ(o.rows_dropped_unknown, 0u);
     CHECK_EQ(size_t{o.rows_dropped_hidden}, rows.size() - keep.size());
-    CHECK_EQ(o.port_not_conveyed, table == Table::Peers && !keep.empty());
+    CHECK_EQ(o.port_not_conveyed, legacy_port_lost);
+    stats.port_not_conveyed += o.port_not_conveyed ? 1 : 0;
 
     // The new frame: same header but for length and the compression flag.
     const FrameHeader nh = ConnectionTracker::outputHeader(r.header, rp.new_bodies[i]);
@@ -453,8 +479,7 @@ void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, S
       for (size_t col = 0; col < before.size(); col++) {
         const std::string_view name = orig.result.rows.metadata.columns[col].name;
         if (before[col].hasData() && isAddressColumn(name)) {
-          CHECK_MSG(after[col].length == static_cast<int32_t>(vip.size()) &&
-                        std::memcmp(after[col].data.data(), vip.data(), vip.size()) == 0,
+          CHECK_MSG(sameValue(after[col], Value::of(addresses[k].bytes())),
                     where(c, r) << " column " << name);
         } else if (before[col].hasData() && isPortColumn(name)) {
           const uint32_t p = static_cast<uint32_t>(ports[k]);
@@ -535,20 +560,39 @@ RunResult runAll(const std::shared_ptr<const TopologySnapshot>& snapshot, bool s
 void report(const char* title, const RunResult& rr) {
   const Stats& s = rr.stats;
   std::printf("  %s: %d connections, %d response frames, %d results rewritten, %d cells, "
-              "%d rows dropped, %d local rows unmapped; %d compressed v3/v4 bodies, "
-              "%d connections in v5 LZ4 segments, %d frames of unsupported versions passed\n",
+              "%d rows dropped, %d local rows unmapped, %d legacy peers results with a port not "
+              "conveyed; %d compressed v3/v4 bodies, %d connections in v5 LZ4 segments, %d frames "
+              "of unsupported versions passed\n",
               title, s.connections, s.frames, s.replaced, s.cells, s.rows_dropped, s.local_unmapped,
-              s.compressed_bodies, s.lz4_segment_conns, s.unsupported_version_frames);
+              s.port_not_conveyed, s.compressed_bodies, s.lz4_segment_conns,
+              s.unsupported_version_frames);
   for (const auto& [k, n] : s.by_key) {
     std::printf("    %-32s %d\n", k.c_str(), n);
   }
 }
 
-std::shared_ptr<const TopologySnapshot> snapshotFor(const char* vip, TopologySnapshot::Nodes nodes) {
+std::shared_ptr<const TopologySnapshot> snapshotFor(const char* contact, TopologySnapshot::Nodes nodes) {
   std::string error;
-  auto s = TopologySnapshot::make(*IpAddress::parse(vip), 9042, std::move(nodes), &error);
+  auto s = TopologySnapshot::make(*IpAddress::parse(contact), 9042, std::move(nodes), &error);
   CHECK_MSG(s != nullptr, error);
   return s;
+}
+
+// Every driver, on every protocol version, had local and peers results rewritten.
+void checkCoverage(const Stats& stats) {
+  for (const char* driver : {"gocql", "java", "python"}) {
+    for (const char* version : {"v3", "v4", "v5"}) {
+      for (const char* table : {"system.local", "system.peers_v2"}) {
+        const std::string key = std::string(driver) + " " + version + " " + table;
+        CHECK_MSG(stats.by_key.count(key), "no rewritten result for " << key);
+      }
+    }
+  }
+  // Java (schema agreement) and gocql read the legacy table as well.
+  CHECK(stats.by_key.count("java v4 system.peers"));
+  CHECK(stats.by_key.count("gocql v4 system.peers"));
+  CHECK(stats.compressed_bodies > 0);
+  CHECK(stats.lz4_segment_conns > 0);
 }
 
 } // namespace
@@ -566,26 +610,17 @@ TEST(fixtures_inventory) {
               addresses.size(), connections().size());
 }
 
-TEST(fixtures_rewrite_all_nodes_visible) {
-  const auto snapshot = snapshotFor("10.200.0.1", nodePorts());
+TEST(fixtures_address_per_node) {
+  // The default deployment: every node on an address of its own, all on the contact port.
+  const auto snapshot = snapshotFor("10.200.0.1", nodeMap(Layout::AddressPerNode));
+  CHECK(snapshot->addressPerNode() && snapshot->allOnContactPort());
   const RunResult rr = runAll(snapshot, true);
-  report("IPv4 VIP, all nodes visible", rr);
+  report("address per node (IPv4), all nodes visible", rr);
   CHECK_EQ(rr.stats.rows_dropped, 0);
   CHECK_EQ(rr.stats.local_unmapped, 0);
-  // Every driver, on every protocol version, had local and peers_v2 results rewritten.
-  for (const char* driver : {"gocql", "java", "python"}) {
-    for (const char* version : {"v3", "v4", "v5"}) {
-      for (const char* table : {"system.local", "system.peers_v2"}) {
-        const std::string key = std::string(driver) + " " + version + " " + table;
-        CHECK_MSG(rr.stats.by_key.count(key), "no rewritten result for " << key);
-      }
-    }
-  }
-  // Java (schema agreement) and gocql read the legacy table as well.
-  CHECK(rr.stats.by_key.count("java v4 system.peers"));
-  CHECK(rr.stats.by_key.count("gocql v4 system.peers"));
-  CHECK(rr.stats.compressed_bodies > 0);
-  CHECK(rr.stats.lz4_segment_conns > 0);
+  // The legacy table is enough to reach every node.
+  CHECK_EQ(rr.stats.port_not_conveyed, 0);
+  checkCoverage(rr.stats);
   for (const auto& [driver, queries] : rr.stats.queries) {
     for (const auto& q : queries) {
       std::printf("    %-7s %s\n", driver.c_str(), q.c_str());
@@ -593,11 +628,11 @@ TEST(fixtures_rewrite_all_nodes_visible) {
   }
 }
 
-TEST(fixtures_rewrite_node_hidden) {
+TEST(fixtures_address_per_node_hidden) {
   // 172.30.42.13 is not in the map: its rows disappear from both peers tables.
-  const auto snapshot = snapshotFor("10.200.0.1", nodePorts({"172.30.42.13"}));
+  const auto snapshot = snapshotFor("10.200.0.1", nodeMap(Layout::AddressPerNode, {"172.30.42.13"}));
   const RunResult rr = runAll(snapshot, false);
-  report("IPv4 VIP, 172.30.42.13 hidden", rr);
+  report("address per node (IPv4), 172.30.42.13 hidden", rr);
   CHECK(rr.stats.rows_dropped > 0);
   int dropped_tables = 0;
   for (const auto& [key, n] : rr.stats.dropped_by_table) {
@@ -607,19 +642,42 @@ TEST(fixtures_rewrite_node_hidden) {
   CHECK_EQ(dropped_tables, 2); // system.peers and system.peers_v2
 }
 
-TEST(fixtures_rewrite_contact_node_hidden) {
+TEST(fixtures_address_per_node_contact_node_hidden) {
   // Every control connection in the captures goes to 172.30.42.11. With that node out of
-  // the map its own system.local row is kept and carries the contact port.
-  const auto snapshot = snapshotFor("10.200.0.1", nodePorts({"172.30.42.11"}));
+  // the map its own system.local row is kept and carries the contact endpoint.
+  const auto snapshot = snapshotFor("10.200.0.1", nodeMap(Layout::AddressPerNode, {"172.30.42.11"}));
   const RunResult rr = runAll(snapshot, false);
-  report("IPv4 VIP, 172.30.42.11 hidden", rr);
+  report("address per node (IPv4), 172.30.42.11 hidden", rr);
   CHECK(rr.stats.local_unmapped > 0);
 }
 
-TEST(fixtures_rewrite_ipv6_vip) {
-  const auto snapshot = snapshotFor("2001:db8::42", nodePorts());
+TEST(fixtures_address_per_node_ipv6) {
+  const auto snapshot = snapshotFor("2001:db8::42", nodeMap(Layout::AddressPerNode6));
+  CHECK(snapshot->addressPerNode());
   const RunResult rr = runAll(snapshot, false);
-  report("IPv6 VIP, all nodes visible", rr);
+  report("address per node (IPv6), all nodes visible", rr);
   CHECK_EQ(rr.stats.rows_dropped, 0);
+  CHECK_EQ(rr.stats.port_not_conveyed, 0);
+  checkCoverage(rr.stats);
+}
+
+TEST(fixtures_port_per_node) {
+  // One address, a port per node: still supported, for fleets of Python and Java clients.
+  const auto snapshot = snapshotFor("10.200.0.1", nodeMap(Layout::PortPerNode));
+  CHECK(!snapshot->addressPerNode() && !snapshot->allOnContactPort());
+  const RunResult rr = runAll(snapshot, true);
+  report("port per node (IPv4 contact address), all nodes visible", rr);
+  CHECK_EQ(rr.stats.rows_dropped, 0);
+  CHECK_EQ(rr.stats.local_unmapped, 0);
+  // Every legacy peers result that names a node is flagged: its port cannot be told.
+  CHECK(rr.stats.port_not_conveyed > 0);
+  checkCoverage(rr.stats);
+}
+
+TEST(fixtures_port_per_node_hidden_and_ipv6) {
+  const auto snapshot = snapshotFor("2001:db8::42", nodeMap(Layout::PortPerNode, {"172.30.42.13"}));
+  const RunResult rr = runAll(snapshot, false);
+  report("port per node (IPv6 contact address), 172.30.42.13 hidden", rr);
+  CHECK(rr.stats.rows_dropped > 0);
   CHECK(rr.stats.replaced > 0);
 }

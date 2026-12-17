@@ -222,13 +222,15 @@ Implemented in `topology/` and tested against every fixture stream; see
 `topology/README.md` for the API and the reasoning behind each choice.
 
 - Rewrite rows of `system.local`, `system.peers` and `system.peers_v2`:
-  `rpc_address`/`native_address` → VIP, `native_port` → the mapped port
-  (`peers_v2` only), and drop rows not in EDS. Keep tokens, host_id, DC, rack,
+  `rpc_address`/`native_address` → the node's advertised address,
+  `native_port` → its advertised port (`peers_v2` only), and drop rows not in
+  EDS. Keep tokens, host_id, DC, rack,
   schema_version and release_version unchanged.
 - **`peer` is not rewritten.** Java sends it back in `WHERE peer = ...` lookups
   and gocql keys its host map on it. The cost: clients can still see the nodes'
   internode addresses.
-- **`system.local` carries `VIP:<this node's port>`**, not the contact port.
+- **`system.local` carries this node's advertised endpoint**, not the contact
+  endpoint.
   Drivers ignore it for connecting, but Java matches events against it.
 - **The contact port must not equal any node's port** unless it always routes to
   that node: Java drops a peer whose rewritten address and port equal its

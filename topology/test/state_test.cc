@@ -50,30 +50,91 @@ TEST(snapshot_validation) {
   CHECK(!error.empty());
   CHECK(TopologySnapshot::make(ip("0.0.0.0"), 9042, {}, &error) == nullptr);
   CHECK(TopologySnapshot::make(ip("10.0.0.1"), 0, {}, &error) == nullptr);
-  CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {0, {}}}}, &error) == nullptr);
-  // Two nodes on one port would be one host to a driver.
+  CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {0, {}, {}}}}, &error) == nullptr);
+  CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {9042, {}, ip("0.0.0.0")}}}, &error) ==
+        nullptr);
+  // Two nodes at one endpoint would be one host to a driver: on the contact address ...
   error.clear();
-  CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {19001, {}}}, {hid(2), {19001, {}}}},
+  CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {19001, {}, {}}}, {hid(2), {19001, {}, {}}}},
                                &error) == nullptr);
   CHECK(error.find("19001") != std::string::npos);
-  // No nodes at all is a valid (if useless) snapshot, and the contact port may be a node's.
+  // ... and on an address of their own.
+  error.clear();
+  CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042,
+                               {{hid(1), {9042, {}, ip("10.0.0.11")}}, {hid(2), {9042, {}, ip("10.0.0.11")}}},
+                               &error) == nullptr);
+  CHECK(error.find("10.0.0.11") != std::string::npos);
+  // A node advertised at the contact endpoint itself is refused (Java would drop it as a
+  // peer), whether the address is spelled out or defaulted.
+  error.clear();
+  CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {9042, {}, {}}}}, &error) == nullptr);
+  CHECK(error.find("contact endpoint") != std::string::npos);
+  CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {9042, {}, ip("10.0.0.1")}}}, &error) ==
+        nullptr);
+  // No nodes at all is a valid (if useless) snapshot.
   CHECK(TopologySnapshot::make(ip("10.0.0.1"), 9042, {}) != nullptr);
+}
+
+TEST(snapshot_address_per_node) {
+  // The default deployment: an address per node, one shared port, a separate contact address.
   const auto s = TopologySnapshot::make(
-      ip("2001:db8::1"), 9042,
-      {{hid(1), {9042, Endpoint{ip("10.1.0.1"), 9042}}}, {hid(2), {19002, Endpoint{ip("10.1.0.2"), 0}}}});
+      ip("10.0.0.1"), 9042,
+      {{hid(1), {9042, Endpoint{ip("10.1.0.1"), 9042}, ip("10.0.0.11")}},
+       {hid(2), {9042, Endpoint{ip("10.1.0.2"), 0}, ip("10.0.0.12")}},
+       {hid(3), {9042, {}, ip("2001:db8::13")}}});
   CHECK(s != nullptr);
+  CHECK(s->addressPerNode());
+  CHECK(s->allOnContactPort());
+  CHECK(s->contactAddress() == ip("10.0.0.1"));
+  CHECK(s->vip() == ip("10.0.0.1"));
+  CHECK_EQ(s->contactPort(), 9042);
+  CHECK(s->find(hid(1))->address == ip("10.0.0.11"));
   CHECK_EQ(s->find(hid(1))->port, 9042);
-  CHECK(s->find(hid(3)) == nullptr);
+  CHECK(s->find(hid(3))->address == ip("2001:db8::13"));
+  CHECK(s->find(hid(4)) == nullptr);
   CHECK(s->findByNative(ip("10.1.0.1"), 9042) == hid(1));
   CHECK(s->findByNative(ip("10.1.0.1"), 0) == hid(1));
   CHECK(!s->findByNative(ip("10.1.0.1"), 9999).has_value());
   CHECK(s->findByNative(ip("10.1.0.2"), 1234) == hid(2)); // configured without a port
   CHECK(!s->findByNative(ip("10.1.0.3"), 9042).has_value());
+
+  // An address per node on a port other than the contact port: fine for clients that read
+  // peers_v2, not for legacy-only ones.
+  const auto other_port = TopologySnapshot::make(
+      ip("10.0.0.1"), 9042, {{hid(1), {9142, {}, ip("10.0.0.11")}}, {hid(2), {9142, {}, ip("10.0.0.12")}}});
+  CHECK(other_port->addressPerNode());
+  CHECK(!other_port->allOnContactPort());
+}
+
+TEST(snapshot_port_per_node) {
+  // One address, a port per node: the map before address-per-node. Still accepted, and
+  // an empty node address means the contact address.
+  const auto s = TopologySnapshot::make(ip("2001:db8::1"), 9042,
+                                        {{hid(1), {19001, {}, {}}}, {hid(2), {19002, {}, {}}}});
+  CHECK(s != nullptr);
+  CHECK(!s->addressPerNode());
+  CHECK(!s->allOnContactPort());
+  CHECK(s->find(hid(1))->address == ip("2001:db8::1"));
+  CHECK_EQ(s->find(hid(2))->port, 19002);
+
+  // Mixed: two nodes behind one address on different ports, one on an address of its own.
+  // Accepted, but not address-per-node.
+  const auto mixed = TopologySnapshot::make(
+      ip("10.0.0.1"), 9042,
+      {{hid(1), {9042, {}, ip("10.0.0.11")}}, {hid(2), {9043, {}, ip("10.0.0.11")}}, {hid(3), {9042, {}, ip("10.0.0.13")}}});
+  CHECK(mixed != nullptr);
+  CHECK(!mixed->addressPerNode());
+  // A single node that shares the contact address on another port is not address-per-node
+  // either: a driver that ignores ports cannot tell it from the contact point.
+  const auto shares_contact =
+      TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {19001, {}, ip("10.0.0.1")}}, {hid(2), {9042, {}, ip("10.0.0.12")}}});
+  CHECK(shares_contact != nullptr);
+  CHECK(!shares_contact->addressPerNode());
 }
 
 TEST(state_snapshot_swap) {
-  const auto a = TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {19001, {}}}});
-  const auto b = TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(2), {19002, {}}}});
+  const auto a = TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(1), {19001, {}, {}}}});
+  const auto b = TopologySnapshot::make(ip("10.0.0.1"), 9042, {{hid(2), {19002, {}, {}}}});
   TopologyState state(a);
   const auto held = state.snapshot();
   CHECK(held == a);
@@ -174,7 +235,7 @@ TEST(state_concurrent_use) {
   auto make = [](uint16_t base) {
     TopologySnapshot::Nodes nodes;
     for (uint8_t i = 1; i <= 8; i++) {
-      nodes[hid(i)] = {static_cast<uint16_t>(base + i), std::nullopt};
+      nodes[hid(i)] = {static_cast<uint16_t>(base + i), std::nullopt, {}};
     }
     return TopologySnapshot::make(ip("10.0.0.1"), 9042, std::move(nodes));
   };

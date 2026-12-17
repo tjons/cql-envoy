@@ -197,13 +197,13 @@ bool cellIs(const Value& v, const Cell& want) {
          (want->empty() || std::memcmp(v.data.data(), want->data(), want->size()) == 0);
 }
 
-// Three nodes; node 3 is not in the map.
+// Port-per-node on one address (still supported). Three nodes; node 3 is not in the map.
 //   host 1: native 10.1.0.1:9042, internode 10.2.0.1 -> VIP port 19001
 //   host 2: native 10.1.0.2:9042, internode 10.2.0.2 -> VIP port 19002
 //   host 3: native 10.1.0.3:9042, internode 10.2.0.3 -> hidden
 std::shared_ptr<TopologyState> makeState(const char* vip = "192.0.2.10", StateLimits limits = {}) {
   auto s = TopologySnapshot::make(ip(vip), 9042,
-                                  {{hid(1), {19001, {}}}, {hid(2), {19002, {}}}});
+                                  {{hid(1), {19001, {}, {}}}, {hid(2), {19002, {}, {}}}});
   return std::make_shared<TopologyState>(s, limits);
 }
 
@@ -873,8 +873,8 @@ TEST(tracker_events_ipv6_and_configured_addresses) {
   // rewritten before any peers row has been seen, here onto an IPv6 VIP.
   auto snapshot = TopologySnapshot::make(
       ip("2001:db8::10"), 9042,
-      {{hid(1), {19001, Endpoint{ip("10.1.0.1"), 9042}}},
-       {hid(2), {19002, Endpoint{ip("2001:db8:1::2"), 9042}}}});
+      {{hid(1), {19001, Endpoint{ip("10.1.0.1"), 9042}, {}}},
+       {hid(2), {19002, Endpoint{ip("2001:db8:1::2"), 9042}, {}}}});
   auto state = std::make_shared<TopologyState>(snapshot);
   ConnectionTracker t(state);
   EventResult r = sendEvent(t, "TOPOLOGY_CHANGE", "NEW_NODE", "10.1.0.1", 9042);
@@ -909,7 +909,7 @@ TEST(tracker_snapshot_swap) {
   CHECK(sendEvent(t, "STATUS_CHANGE", "UP", "10.1.0.3", 9042).outcome.action == Action::Drop);
   // Service discovery now lists node 3, drops node 1 and moves node 2 to another port.
   state->setSnapshot(TopologySnapshot::make(ip("192.0.2.10"), 9042,
-                                            {{hid(2), {19102, {}}}, {hid(3), {19103, {}}}}));
+                                            {{hid(2), {19102, {}, {}}}, {hid(3), {19103, {}, {}}}}));
   x = query(t, "SELECT * FROM system.peers_v2", peersV2({1, 2, 3}));
   CHECK_EQ(x.outcome.rows_dropped_hidden, 1u);
   CHECK_EQ(x.out.rows.size(), size_t{2});
@@ -924,13 +924,211 @@ TEST(tracker_snapshot_swap) {
 }
 
 TEST(tracker_identity_is_pass) {
-  // A snapshot that maps a node to the address and port it already has changes nothing,
-  // and then the original bytes are forwarded.
-  auto snapshot = TopologySnapshot::make(ip("10.1.0.1"), 9042, {{hid(1), {9042, {}}}});
+  // A snapshot that advertises a node at the address and port it already has changes
+  // nothing, and then the original bytes are forwarded.
+  auto snapshot = TopologySnapshot::make(ip("10.9.9.9"), 9042, {{hid(1), {9042, {}, ip("10.1.0.1")}}});
   auto state = std::make_shared<TopologyState>(snapshot);
   ConnectionTracker t(state);
   const Exchange x = query(t, "SELECT * FROM system.peers_v2", peersV2({1}));
   CHECK(x.outcome.action == Action::Pass);
   CHECK_EQ(x.outcome.cells_rewritten, 0u);
   CHECK(sendEvent(t, "STATUS_CHANGE", "UP", "10.1.0.1", 9042).outcome.action == Action::Pass);
+}
+
+// ---- address-per-node: each node on an address of its own, one shared port ----
+
+namespace {
+
+// Contact 192.0.2.10:9042; host 1 -> 192.0.2.11:9042, host 2 -> 192.0.2.12:9042; host 3 hidden.
+std::shared_ptr<TopologyState> makePerNodeState() {
+  return std::make_shared<TopologyState>(TopologySnapshot::make(
+      ip("192.0.2.10"), 9042, {{hid(1), {9042, {}, ip("192.0.2.11")}}, {hid(2), {9042, {}, ip("192.0.2.12")}}}));
+}
+
+RowsSpec legacyPeers(std::initializer_list<uint8_t> nodes) {
+  RowsSpec in;
+  in.table = "peers";
+  in.columns = {{"peer", kInet}, {"host_id", kUuid}, {"rpc_address", kInet}, {"schema_version", kUuid}};
+  for (uint8_t n : nodes) {
+    const std::string native = "10.1.0." + std::to_string(n), peer = "10.2.0." + std::to_string(n);
+    in.rows.push_back({inet(peer.c_str()), uuid(n), inet(native.c_str()), uuid(0xaa)});
+  }
+  return in;
+}
+
+RowsSpec localRow(uint8_t n) {
+  RowsSpec in;
+  in.table = "local";
+  in.columns = {{"key", kVarchar}, {"broadcast_address", kInet}, {"host_id", kUuid},
+                {"rpc_address", kInet}, {"rpc_port", kInt}};
+  const std::string native = "10.1.0." + std::to_string(n), peer = "10.2.0." + std::to_string(n);
+  in.rows = {{text("local"), inet(peer.c_str()), uuid(n), inet(native.c_str()), int32(9042)}};
+  return in;
+}
+
+} // namespace
+
+TEST(per_node_peers_v2) {
+  for (const uint8_t version : {uint8_t{3}, uint8_t{4}, uint8_t{5}}) {
+    auto state = makePerNodeState();
+    ConnectionTracker t(state);
+    const RowsSpec in = peersV2({1, 3, 2});
+    const Exchange x = query(t, "SELECT * FROM system.peers_v2", in, version);
+    CHECK(x.outcome.action == Action::Replace);
+    CHECK_EQ(x.outcome.rows_dropped_hidden, 1u);
+    // Only the addresses change: the nodes' port already is the shared one.
+    CHECK_EQ(x.outcome.cells_rewritten, 2u);
+    CHECK_EQ(x.out.rows.size(), size_t{2});
+    CHECK(cellIs(x.out.rows[0][0], inet("10.2.0.1"))); // peer untouched
+    CHECK(cellIs(x.out.rows[0][3], uuid(1)));
+    CHECK(cellIs(x.out.rows[0][4], inet("192.0.2.11")));
+    CHECK(cellIs(x.out.rows[0][5], int32(9042)));
+    CHECK(cellIs(x.out.rows[1][0], inet("10.2.0.2")));
+    CHECK(cellIs(x.out.rows[1][3], uuid(2)));
+    CHECK(cellIs(x.out.rows[1][4], inet("192.0.2.12")));
+    CHECK(cellIs(x.out.rows[1][5], int32(9042)));
+  }
+}
+
+TEST(per_node_legacy_peers_conveys_the_node) {
+  auto state = makePerNodeState();
+  ConnectionTracker t(state);
+  // The legacy table has no port column, but with an address per node on the contact port
+  // the address is all a legacy-only client (the Node driver) needs.
+  Exchange x = query(t, "SELECT * FROM system.peers", legacyPeers({1, 2, 3}));
+  CHECK(x.outcome.action == Action::Replace);
+  CHECK(!x.outcome.port_not_conveyed);
+  CHECK_EQ(x.outcome.rows_dropped_hidden, 1u);
+  CHECK_EQ(x.out.rows.size(), size_t{2});
+  CHECK(cellIs(x.out.rows[0][0], inet("10.2.0.1")));
+  CHECK(cellIs(x.out.rows[0][2], inet("192.0.2.11")));
+  CHECK(cellIs(x.out.rows[1][2], inet("192.0.2.12")));
+  CHECK(t.sawLegacyPeers() && !t.sawPeersV2());
+  CHECK(state->snapshot()->allOnContactPort());
+
+  // An address per node on a port that is not the contact port: such a client would dial
+  // the contact port on the node's address, and that is reported.
+  state->setSnapshot(TopologySnapshot::make(
+      ip("192.0.2.10"), 9042, {{hid(1), {9142, {}, ip("192.0.2.11")}}, {hid(2), {9042, {}, ip("192.0.2.12")}}}));
+  x = query(t, "SELECT * FROM system.peers", legacyPeers({2}));
+  CHECK(!x.outcome.port_not_conveyed); // this result only holds a node on the contact port
+  x = query(t, "SELECT * FROM system.peers", legacyPeers({1, 2}));
+  CHECK(x.outcome.port_not_conveyed);
+  CHECK(cellIs(x.out.rows[0][2], inet("192.0.2.11")));
+  // A result without the address column tells the client nothing about where to connect.
+  RowsSpec ids;
+  ids.table = "peers";
+  ids.columns = {{"host_id", kUuid}, {"schema_version", kUuid}};
+  ids.rows = {{uuid(1), uuid(0xaa)}, {uuid(3), uuid(0xaa)}};
+  x = query(t, "SELECT host_id, schema_version FROM system.peers", ids);
+  CHECK(!x.outcome.port_not_conveyed);
+  CHECK_EQ(x.outcome.rows_dropped_hidden, 1u);
+}
+
+TEST(per_node_local) {
+  auto state = makePerNodeState();
+  {
+    // The bound node's own advertised endpoint, not the contact endpoint.
+    ConnectionTracker t(state);
+    const Exchange x = query(t, "SELECT * FROM system.local", localRow(2));
+    CHECK(x.outcome.action == Action::Replace);
+    CHECK(!x.outcome.local_unmapped);
+    CHECK(cellIs(x.out.rows[0][1], inet("10.2.0.2"))); // broadcast_address untouched
+    CHECK(cellIs(x.out.rows[0][3], inet("192.0.2.12")));
+    CHECK(cellIs(x.out.rows[0][4], int32(9042)));
+  }
+  {
+    // A node that is not in the map: the contact endpoint.
+    ConnectionTracker t(state);
+    const Exchange x = query(t, "SELECT * FROM system.local", localRow(3));
+    CHECK(x.outcome.local_unmapped);
+    CHECK(cellIs(x.out.rows[0][3], inet("192.0.2.10")));
+    CHECK(cellIs(x.out.rows[0][4], int32(9042)));
+  }
+}
+
+TEST(per_node_ipv6_and_mixed) {
+  // IPv6 advertised addresses in front of IPv4 nodes.
+  {
+    auto state = std::make_shared<TopologyState>(TopologySnapshot::make(
+        ip("2001:db8::10"), 9042,
+        {{hid(1), {9042, {}, ip("2001:db8::11")}}, {hid(2), {9042, {}, ip("2001:db8::12")}}}));
+    ConnectionTracker t(state);
+    Exchange x = query(t, "SELECT * FROM system.peers_v2", peersV2({1, 2, 3}));
+    CHECK_EQ(x.out.rows.size(), size_t{2});
+    CHECK_EQ(x.out.rows[0][4].length, 16);
+    CHECK(cellIs(x.out.rows[0][4], inet("2001:db8::11")));
+    CHECK(cellIs(x.out.rows[1][4], inet("2001:db8::12")));
+    x = query(t, "SELECT * FROM system.peers", legacyPeers({1, 2}));
+    CHECK(cellIs(x.out.rows[1][2], inet("2001:db8::12")));
+    CHECK(!x.outcome.port_not_conveyed);
+    const EventResult r = sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.2", 9042);
+    CHECK(r.outcome.action == Action::Replace);
+    CHECK(IpAddress::fromBytes(r.event.node.address) == ip("2001:db8::12"));
+    CHECK_EQ(r.event.node.port, 9042);
+  }
+  // A mixed map: an IPv4 address of its own, an IPv6 address of its own on another port,
+  // and a node on the contact address with a port of its own.
+  {
+    auto snapshot = TopologySnapshot::make(ip("192.0.2.10"), 9042,
+                                           {{hid(1), {9042, {}, ip("192.0.2.11")}},
+                                            {hid(2), {9142, {}, ip("2001:db8::12")}},
+                                            {hid(3), {19003, {}, {}}}});
+    CHECK(!snapshot->addressPerNode());
+    auto state = std::make_shared<TopologyState>(snapshot);
+    ConnectionTracker t(state);
+    Exchange x = query(t, "SELECT * FROM system.peers_v2", peersV2({1, 2, 3}));
+    CHECK_EQ(x.outcome.rows_dropped_hidden, 0u);
+    CHECK(cellIs(x.out.rows[0][4], inet("192.0.2.11")));
+    CHECK(cellIs(x.out.rows[0][5], int32(9042)));
+    CHECK(cellIs(x.out.rows[1][4], inet("2001:db8::12")));
+    CHECK(cellIs(x.out.rows[1][5], int32(9142)));
+    CHECK(cellIs(x.out.rows[2][4], inet("192.0.2.10")));
+    CHECK(cellIs(x.out.rows[2][5], int32(19003)));
+    x = query(t, "SELECT * FROM system.peers", legacyPeers({1}));
+    CHECK(!x.outcome.port_not_conveyed);
+    x = query(t, "SELECT * FROM system.peers", legacyPeers({1, 3}));
+    CHECK(x.outcome.port_not_conveyed);
+  }
+}
+
+TEST(per_node_events) {
+  auto state = makePerNodeState();
+  learnAll(state);
+  {
+    // Rewrite (Python, Java, Node): the advertised endpoint the peers rows carry.
+    ConnectionTracker t(state);
+    EventResult r = sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.2", 9042);
+    CHECK(r.outcome.action == Action::Replace);
+    CHECK(IpAddress::fromBytes(r.event.node.address) == ip("192.0.2.12"));
+    CHECK_EQ(r.event.node.port, 9042);
+    r = sendEvent(t, "TOPOLOGY_CHANGE", "NEW_NODE", "10.1.0.1", 9042);
+    CHECK(r.outcome.action == Action::Replace);
+    CHECK(IpAddress::fromBytes(r.event.node.address) == ip("192.0.2.11"));
+    CHECK(sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.3", 9042).outcome.action == Action::Drop);
+    CHECK(sendEvent(t, "STATUS_CHANGE", "UP", "10.1.0.9", 9042).outcome.action == Action::Drop);
+  }
+  {
+    // KeepOriginal (gocql): visible nodes' events untouched, the rest still dropped.
+    TrackerOptions options;
+    options.event_addresses = EventAddressMode::KeepOriginal;
+    ConnectionTracker t(state, options);
+    CHECK(sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.2", 9042).outcome.action == Action::Pass);
+    CHECK(sendEvent(t, "TOPOLOGY_CHANGE", "REMOVED_NODE", "10.1.0.1", 9042).outcome.action == Action::Pass);
+    CHECK(sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.3", 9042).outcome.action == Action::Drop);
+    CHECK(sendEvent(t, "STATUS_CHANGE", "UP", "10.1.0.9", 9042).outcome.action == Action::Drop);
+  }
+}
+
+TEST(per_node_snapshot_swap_between_maps) {
+  // From port-per-node to address-per-node at runtime.
+  auto state = makeState();
+  ConnectionTracker t(state);
+  Exchange x = query(t, "SELECT * FROM system.peers_v2", peersV2({1, 2}));
+  CHECK(cellIs(x.out.rows[1][4], inet("192.0.2.10")));
+  CHECK(cellIs(x.out.rows[1][5], int32(19002)));
+  state->setSnapshot(makePerNodeState()->snapshot());
+  x = query(t, "SELECT * FROM system.peers_v2", peersV2({1, 2}));
+  CHECK(cellIs(x.out.rows[1][4], inet("192.0.2.12")));
+  CHECK(cellIs(x.out.rows[1][5], int32(9042)));
 }

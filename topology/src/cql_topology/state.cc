@@ -1,6 +1,5 @@
 #include "cql_topology/state.h"
 
-#include <set>
 
 namespace cql::topology {
 
@@ -36,35 +35,52 @@ std::string key(Bytes id) { return std::string(asStringView(id)); }
 
 } // namespace
 
-std::shared_ptr<const TopologySnapshot> TopologySnapshot::make(IpAddress vip, uint16_t contact_port,
-                                                               Nodes nodes, std::string* error) {
+std::shared_ptr<const TopologySnapshot> TopologySnapshot::make(IpAddress contact_address,
+                                                               uint16_t contact_port, Nodes nodes,
+                                                               std::string* error) {
   auto fail = [&](std::string msg) -> std::shared_ptr<const TopologySnapshot> {
     if (error != nullptr) {
       *error = std::move(msg);
     }
     return nullptr;
   };
-  if (vip.bytes().empty() || vip.isUnspecified()) {
-    return fail("VIP address is missing");
+  if (contact_address.empty() || contact_address.isUnspecified()) {
+    return fail("contact address is missing");
   }
   if (contact_port == 0) {
     return fail("contact port is 0");
   }
-  std::set<uint16_t> ports;
-  for (const auto& [id, node] : nodes) {
+  std::shared_ptr<TopologySnapshot> s(new TopologySnapshot());
+  s->contact_address_ = contact_address;
+  s->contact_port_ = contact_port;
+  std::unordered_map<Endpoint, HostId, EndpointHash> endpoints;
+  std::unordered_map<IpAddress, int, IpAddressHash> per_address;
+  for (auto& [id, node] : nodes) {
     if (node.port == 0) {
       return fail("node " + id.toString() + " has port 0");
     }
-    if (!ports.insert(node.port).second) {
-      return fail("port " + std::to_string(node.port) + " is assigned to more than one node");
+    if (node.address.empty()) {
+      node.address = contact_address;
+    } else if (node.address.isUnspecified()) {
+      return fail("node " + id.toString() + " has an unspecified advertised address");
     }
+    const std::string where = node.address.toString() + " port " + std::to_string(node.port);
+    if (node.address == contact_address && node.port == contact_port) {
+      return fail("node " + id.toString() + " is advertised at the contact endpoint " + where);
+    }
+    if (!endpoints.emplace(Endpoint{node.address, node.port}, id).second) {
+      return fail(where + " is assigned to more than one node");
+    }
+    per_address[node.address]++;
+    s->all_on_contact_port_ &= node.port == contact_port;
+    s->address_per_node_ &= !(node.address == contact_address);
   }
-  std::shared_ptr<TopologySnapshot> s(new TopologySnapshot());
-  s->vip_ = vip;
-  s->contact_port_ = contact_port;
+  for (const auto& [address, count] : per_address) {
+    s->address_per_node_ &= count == 1;
+  }
   s->nodes_ = std::move(nodes);
   for (const auto& [id, node] : s->nodes_) {
-    if (node.native && !node.native->address.bytes().empty()) {
+    if (node.native && !node.native->address.empty()) {
       s->by_native_.emplace(node.native->address, std::make_pair(node.native->port, id));
     }
   }

@@ -1,4 +1,5 @@
-// Rewrites topology result rows and node events for mirrored mode (PLAN.md §4.4, §4.5).
+// Rewrites topology result rows and node events for mirrored mode (PLAN.md §4.4, §4.5):
+// every visible node appears at the endpoint the snapshot advertises for it.
 // These functions work on parsed messages; ConnectionTracker wraps them with request /
 // response correlation and frame handling.
 #pragma once
@@ -31,15 +32,17 @@ struct Outcome {
   uint32_t rows_dropped_unknown = 0;
   // Cells whose bytes changed.
   uint32_t cells_rewritten = 0;
-  // Legacy system.peers rows were advertised at the VIP, but the table has no port column:
-  // a driver that takes its hosts from this result will assume its own contact port for
-  // every node.
+  // A legacy system.peers row was given a node's advertised address, but that node's
+  // advertised port is not the contact port. The table has no port column, and a client
+  // that takes its hosts from it dials every peer on the one port it was configured with
+  // (the contact port), so it cannot reach that node. Never set when every node is
+  // advertised on the contact port, as in the address-per-node deployment.
   bool port_not_conveyed = false;
   // A peers result selected neither host_id nor any address column, so rows could not be
   // attributed to nodes and were all passed through.
   bool unfiltered = false;
   // The system.local row could not be mapped to a visible node (host unknown, or not in
-  // the snapshot); its port was set to the contact port.
+  // the snapshot); it was given the contact address and port.
   bool local_unmapped = false;
   // The statement named a topology table but the result metadata names another table.
   bool metadata_mismatch = false;
@@ -69,17 +72,19 @@ bool rewriteRows(Table table, std::span<const ColumnRef> columns, const Rows& ro
                  RowsContext& ctx, Buffer& row_data, int32_t& row_count, Outcome& outcome);
 
 enum class EventAddressMode : uint8_t {
-  // TOPOLOGY_CHANGE / STATUS_CHANGE carry VIP:<node port>, the same values the peers_v2
-  // rewrite gives. Right for drivers that match events against native address and port
-  // (Python, Java).
+  // TOPOLOGY_CHANGE / STATUS_CHANGE carry the node's advertised address and port, the same
+  // values the peers rewrite gives. Right for drivers that match events against the native
+  // address they read: Python and Java (address and port), Node (address, with its own
+  // configured port).
   Rewrite,
-  // Events for visible nodes pass with the address Cassandra sent. For drivers that match
-  // events against the internode address, which is not rewritten (gocql).
+  // Events for visible nodes pass with the address Cassandra sent. For gocql, which matches
+  // UP / DOWN by IP against `peer` / `broadcast_address`; those columns are not rewritten,
+  // so only the original address can match.
   KeepOriginal,
 };
 
 // Decides what to do with a TOPOLOGY_CHANGE or STATUS_CHANGE event. On Replace, `node`
-// holds the new address (a view into the snapshot's VIP) and port.
+// holds the new address (a view into the snapshot) and port.
 Outcome rewriteNodeEvent(const Event& event, const TopologySnapshot& snapshot,
                          const TopologyState& state, EventAddressMode mode, Inet& node);
 
