@@ -28,7 +28,7 @@ on the build VM; topology rewriting is being wired in (§7).**
 | R6 | **No change in experience or performance** compared with a driver connected directly | Keep driver-side token awareness, per-host pools, retries and speculative execution. A strict latency budget for the proxy hop (§6.1). |
 | C1 | **Cassandra nodes are not touched**: no plugins, config or truststore changes | Rules out Cassandra-side auth plugins and transparent-source-IP tricks |
 | C2 | **No SPIRE assumed**, only the SPIFFE framework (X.509 SVIDs, trust domains, trust bundles) | Rules out the SPIRE Delegated Identity API |
-| D1 | mTLS is **back in scope as the third priority** (2026-12-17); what "transparent" must mean is being settled (§4.7) | mTLS clients keep sending username/password until it's built (§4.7) |
+| D1 | **Transparent mTLS is in scope** (2026-12-17): Envoy-originated mTLS upstream, and mTLS on both hops, with the password still passing through. Identity delegation stays deferred (§4.7) | mTLS clients keep sending username/password until it's built (§4.7) |
 
 **Audit identity.** Cassandra's audit log records the **authenticated role**
 (`user:`) for each event, along with source and destination addresses. Every
@@ -280,27 +280,37 @@ Implemented in `topology/` and tested against every fixture stream; see
 the PLAIN token for its own policy and logs, and **trusts it only after upstream
 `AUTH_SUCCESS`**. Passwords are never logged or kept.
 
-**mTLS / SPIFFE clients: deferred (D1).** Envoy terminates the client's TLS, so
-the upstream TLS session carries Envoy's certificate and Cassandra 5's
-`MutualTlsAuthenticator` would map every connection to Envoy's role.
+**Transparent mTLS (scope decided 2026-12-17).** Both of these must work, and
+neither changes how Cassandra authenticates: the client's username and
+password still pass through, so Cassandra sees the real role (R5).
 
-Under C1 and C2, only one option is left:
-- **Envoy-issued delegated SVIDs.** Envoy holds a signing key **chained to the
-  SPIFFE trust domain's existing trust bundle**, so Cassandra already trusts it
-  and needs no change on the nodes. For each bound upstream connection it creates
-  a short-lived X.509 SVID with the **same SPIFFE ID** as the downstream peer.
-  - Needs: the trust-domain operator to issue Envoy an intermediate CA (ideally
-    with URI name constraints for the allowed ID prefix, **[verify Java PKIX
-    enforcement of URI name constraints]**); an Envoy extension that chooses or
-    creates the upstream client cert per connection **[verify what exists]**.
-  - Risk: Envoy's key can impersonate any identity in its constrained scope.
-    Use an HSM or KMS-backed key, very short lifetimes, and audit what is issued.
-- Ruled out: SPIRE Delegated Identity (C2), Cassandra-side proxy-auth plugin (C1),
-  TLS passthrough (loses R1 to R3).
+1. **Envoy adds mTLS upstream.** Applications connect to Envoy unchanged
+   (plaintext or TLS). Envoy originates mTLS to Cassandra with its own
+   certificate.
+2. **mTLS on both hops.** Clients use mTLS to Envoy with their own
+   certificate; Envoy uses mTLS to Cassandra with its certificate. Envoy knows
+   the client's SPIFFE ID and puts it in access logs and stats.
 
-**Until then:** mTLS client → Envoy (Envoy policy uses the SPIFFE ID), and the
-client also sends username/password, which passes through to Cassandra
-(PasswordAuthenticator or `MutualTlsWithPasswordFallbackAuthenticator`).
+Both are Envoy transport-socket configuration around the filter (downstream
+`DownstreamTlsContext`, upstream `UpstreamTlsContext` on each node cluster),
+plus testing. The filter sees plaintext either way. To build and prove:
+- A TLS variant of the test bed: a test CA, node certificates, client
+  certificates with SPIFFE URI SANs, `client_encryption_options` with
+  `require_client_auth`, PasswordAuthenticator kept. (C1 is about production
+  nodes; the test bed has to be configured for TLS to test against.)
+- Driver workloads with TLS options, direct and through the proxy.
+- Example Envoy configs for both modes, and harness scenarios for them.
+- Upstream certificate validation per node under address-per-node (SANs of the
+  real nodes, not of the advertised addresses).
+- The peer SPIFFE ID in access logs (`%CQL_ROLE%` next to the peer identity).
+
+**Not in scope: identity delegation.** Having Cassandra authenticate the
+client's certificate identity through Envoy (so the client sends no password)
+needs Envoy to mint per-connection certificates from an intermediate CA of the
+trust domain. That stays deferred. With Cassandra's `MutualTlsAuthenticator`,
+every connection through Envoy would map to Envoy's own role, so mTLS-only
+authentication on Cassandra cannot be used behind the proxy until then;
+`PasswordAuthenticator` or `MutualTlsWithPasswordFallbackAuthenticator` can.
 
 ---
 
@@ -439,7 +449,7 @@ Design choices that serve the budget:
 | **P3: mirrored proxy MVP** | The Envoy filter in `contrib/` (§3) on the build VM: contact port and per-node ports; bound passthrough through `tcp_proxy`; **v4 and v5**; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI. Settles the contact-port problem (§4.4) and the open items in §3. | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |
 | **P3b: mirrored proxying** | Topology rewriting wired into the filter (address-per-node, static node map); end-to-end runs with gocql, Python, Java and Node on the test bed through `scripts/proxied.sh`; failover behaviour; audit log shows the real roles | Driver suites pass through the proxy; contact-address behaviour settled |
 | **P3c: observability** | Per-request access logs, latency histograms (upstream vs. total), stats by opcode and error code, tracing spans (§6.2); first proxied benchmark against §6.1 | Fields and stats verified against workloads; budget measured |
-| **P3d: transparent mTLS** | §4.7, scope to be confirmed | To be defined |
+| **P3d: transparent mTLS** | §4.7: TLS test bed, TLS driver workloads, example configs and harness scenarios for both modes, peer identity in access logs | Driver suites pass in both modes; audit log still shows the real roles |
 | **Suspended: query-level authz** | Was P4 (keyspace/table/operation) and P5 (partition keys, schema cache). Libraries exist: `analyzer/`, `authz/`, `schema/`. The local-error injection they need is proven in the filter behind an experimental flag. | Resume on the owner's word |
 | **P6: collapsed mode** | Single-node façade for legacy clients | Works for drivers without peers_v2 |
 | **P7: breadth** | LZ4 on the write side (earlier if §6.1 needs it), ext_authz, tracing, per-table stats | As needed |
@@ -477,5 +487,5 @@ fork of `envoyproxy/envoy` under `contrib/`.
 5. ~~Target servers~~ **Decided 2026-12-16: Cassandra 5.0 and later only.** No 4.x work.
 6. ~~May a write-only principal run conditional (LWT) writes?~~ **Decided
    2026-12-17: yes, intentionally** (§5.3).
-7. (Deferred, §4.7) Would the SPIFFE trust-domain operator issue Envoy a
+7. (Deferred with identity delegation, §4.7) Would the SPIFFE trust-domain operator issue Envoy a
    name-constrained intermediate CA?
