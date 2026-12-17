@@ -88,7 +88,7 @@ ssh-root: ## Shell on the VM as root
 	$(SSH) -t root@$(HOST)
 
 push-repo: ## rsync this checkout to ~/cql-envoy on the VM (for the test bed, captures, benchmarks)
-	rsync -az --delete --exclude 'infra/hetzner/*/.terraform' --exclude '*.tfvars' --exclude '.env' --exclude '__pycache__' \
+	rsync -az --delete --exclude 'infra/hetzner/*/.terraform' --exclude '*.tfvars' --exclude '.env' --exclude '__pycache__' --exclude 'bench/runs' --exclude 'infra/.venv' --exclude '*/build/' \
 	  -e "$(SSH)" $(REPO_ROOT)/ $(BUILD_USER)@$(HOST):cql-envoy/
 
 build-dev: ## Sanity build in tmux: ./ci/run_envoy_docker.sh './ci/do_ci.sh dev'

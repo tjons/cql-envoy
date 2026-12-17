@@ -33,7 +33,9 @@ var (
 	pass     = flag.String("pass", "app_rw_pw", "read-write role password")
 	roUser   = flag.String("ro-user", "app_ro", "read-only role (for the unauthorized step)")
 	roPass   = flag.String("ro-pass", "app_ro_pw", "read-only role password")
-	scenario = flag.String("scenario", "full", "full | badcreds | handshake")
+	scenario = flag.String("scenario", "full", "full | badcreds | handshake | failover")
+	duration = flag.Int("duration", 600, "failover scenario: seconds to run")
+	interval = flag.Int("interval-ms", 20, "failover scenario: pause between requests")
 	verbose  = flag.Bool("v", false, "print query traces")
 )
 
@@ -119,6 +121,9 @@ func main() {
 		}
 		s.Close()
 		log.Print("ok    handshake")
+		return
+	case "failover":
+		failover()
 		return
 	case "full":
 	default:
@@ -327,4 +332,98 @@ func (r *runner) unauthorized() {
 		return ro.Query(`INSERT INTO users (id, name) VALUES (?, ?)`,
 			mustUUID("55555555-5555-5555-5555-555555555555"), "Eve").Exec()
 	})
+}
+
+// failover runs one prepared read after another for -duration seconds and
+// reports what the driver sees, for scripts/proxied.sh failover (which kills a
+// node meanwhile). Lines are "EVT <epoch ms> <kind> ...":
+//
+//	ready hosts=<n>                   session connected
+//	down <addr> / up <addr>           the driver's view of a host changed
+//	err <ms> <error>                  a request failed after <ms>
+//	tick ok=<n> err=<n> max_ms=<x>    once a second
+//	first <addr>                      <addr> answered a request, its first or the first in over a second
+//	idle <addr> <epoch ms>            <addr> has answered nothing for a second; its last answer was then
+//
+// gocql has no host-state callback that fires for its own detection, so host
+// state is polled every 25 ms from Session.GetHosts. The table
+// testbed.failover_probe is created by the harness.
+func failover() {
+	evt := func(format string, a ...interface{}) {
+		log.Printf("EVT %d %s", time.Now().UnixMilli(), fmt.Sprintf(format, a...))
+	}
+	s, err := newCluster(*user, *pass).CreateSession()
+	if err != nil {
+		log.Fatalf("FAIL  connect: %v", err)
+	}
+	defer s.Close()
+	evt("ready hosts=%d", len(s.GetHosts()))
+
+	end := time.Now().Add(time.Duration(*duration) * time.Second)
+	go func() {
+		up := map[string]bool{}
+		for _, h := range s.GetHosts() {
+			up[h.ConnectAddressAndPort()] = true
+		}
+		for time.Now().Before(end) {
+			for _, h := range s.GetHosts() {
+				a, now := h.ConnectAddressAndPort(), h.IsUp()
+				if was, seen := up[a]; seen && was != now {
+					if now {
+						evt("up %s", a)
+					} else {
+						evt("down %s", a)
+					}
+				}
+				up[a] = now
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+	}()
+
+	ok, errs, maxMs, id := 0, 0, 0.0, 0
+	// When each host last answered, so the harness sees when the driver stops
+	// using a node and when it uses it again.
+	last, idle := map[string]int64{}, map[string]bool{}
+	nextTick := time.Now().Add(time.Second)
+	for time.Now().Before(end) {
+		start := time.Now()
+		var v string
+		iter := s.Query(`SELECT v FROM failover_probe WHERE id = ?`, id%64).Iter()
+		iter.Scan(&v)
+		coordinator := iter.Host()
+		err := iter.Close()
+		ms := float64(time.Since(start).Microseconds()) / 1000
+		now := time.Now().UnixMilli()
+		if err == nil && coordinator != nil {
+			h := coordinator.ConnectAddressAndPort()
+			if t, seen := last[h]; !seen || now-t > 1000 {
+				evt("first %s", h)
+			}
+			last[h], idle[h] = now, false
+		}
+		for h, t := range last {
+			if now-t > 1000 && !idle[h] {
+				evt("idle %s %d", h, t)
+				idle[h] = true
+			}
+		}
+		id++
+		if ms > maxMs {
+			maxMs = ms
+		}
+		if err != nil && !errors.Is(err, gocql.ErrNotFound) {
+			errs++
+			evt("err %.1f %s", ms, strings.ReplaceAll(err.Error(), "\n", " "))
+		} else {
+			ok++
+		}
+		if time.Now().After(nextTick) {
+			evt("tick ok=%d err=%d max_ms=%.1f", ok, errs, maxMs)
+			ok, errs, maxMs = 0, 0, 0
+			nextTick = nextTick.Add(time.Second)
+		}
+		time.Sleep(time.Duration(*interval) * time.Millisecond)
+	}
+	log.Print("workload complete")
 }

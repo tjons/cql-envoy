@@ -20,12 +20,13 @@ import argparse
 import datetime
 import logging
 import sys
+import time
 import uuid
 
 from cassandra import ConsistencyLevel, InvalidRequest, Unauthorized
 from cassandra.auth import PlainTextAuthProvider
 from cassandra.cluster import EXEC_PROFILE_DEFAULT, Cluster, ExecutionProfile, NoHostAvailable
-from cassandra.policies import DCAwareRoundRobinPolicy, TokenAwarePolicy
+from cassandra.policies import DCAwareRoundRobinPolicy, HostStateListener, TokenAwarePolicy
 from cassandra.protocol import SyntaxException
 from cassandra.query import BatchStatement, BatchType, SimpleStatement
 
@@ -291,6 +292,77 @@ def unauthorized():
         cluster.shutdown()
 
 
+def evt(msg):
+    log(f"EVT {int(time.time() * 1000)} {msg}")
+
+
+class StateLogger(HostStateListener):
+    def on_up(self, host):
+        evt(f"up {host.endpoint}")
+
+    def on_down(self, host):
+        evt(f"down {host.endpoint}")
+
+    def on_add(self, host):
+        pass
+
+    def on_remove(self, host):
+        pass
+
+
+def failover(cluster, session):
+    """One prepared read after another for --duration seconds, reporting what
+    the driver sees, for scripts/proxied.sh failover (which kills a node
+    meanwhile). Lines are "EVT <epoch ms> <kind> ...":
+      ready hosts=<n>                   session connected
+      down <addr> / up <addr>           the driver's view of a host changed
+      err <ms> <error>                  a request failed after <ms>
+      tick ok=<n> err=<n> max_ms=<x>    once a second
+      first <addr>                      <addr> answered a request, its first or the first in over a second
+      idle <addr> <epoch ms>            <addr> has answered nothing for a second; its last answer was then
+    The table testbed.failover_probe is created by the harness."""
+    cluster.register_listener(StateLogger())
+    evt(f"ready hosts={len(cluster.metadata.all_hosts())}")
+    ps = session.prepare("SELECT v FROM failover_probe WHERE id = ?")
+    end = time.time() + args.duration
+    ok = errs = i = 0
+    max_ms = 0.0
+    next_tick = time.time() + 1
+    last, idle = {}, set()  # when each host last answered
+    while time.time() < end:
+        start = time.time()
+        try:
+            rs = session.execute(ps.bind((i % 64,)))
+            ok += 1
+            ms = (time.time() - start) * 1000
+            now = int(time.time() * 1000)
+            host = rs.response_future.coordinator_host
+            if host is not None:
+                h = str(host.endpoint)
+                if now - last.get(h, 0) > 1000:
+                    evt(f"first {h}")
+                last[h] = now
+                idle.discard(h)
+        except Exception as e:  # noqa: BLE001 - every failure is an event
+            ms = (time.time() - start) * 1000
+            errs += 1
+            text = " ".join(str(e).split())[:200]
+            evt(f"err {ms:.1f} {type(e).__name__}: {text}")
+        i += 1
+        max_ms = max(max_ms, ms)
+        now = int(time.time() * 1000)
+        for h, t in last.items():
+            if now - t > 1000 and h not in idle:
+                evt(f"idle {h} {t}")
+                idle.add(h)
+        if time.time() > next_tick:
+            evt(f"tick ok={ok} err={errs} max_ms={max_ms:.1f}")
+            ok = errs = 0
+            max_ms = 0.0
+            next_tick += 1
+        time.sleep(args.interval_ms / 1000)
+
+
 def main():
     global args
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -303,7 +375,9 @@ def main():
     ap.add_argument("--pass", dest="password", default="app_rw_pw")
     ap.add_argument("--ro-user", default="app_ro")
     ap.add_argument("--ro-pass", default="app_ro_pw")
-    ap.add_argument("--scenario", default="full", choices=["full", "badcreds", "handshake"])
+    ap.add_argument("--scenario", default="full", choices=["full", "badcreds", "handshake", "failover"])
+    ap.add_argument("--duration", type=int, default=600, help="failover scenario: seconds to run")
+    ap.add_argument("--interval-ms", type=int, default=20, help="failover scenario: pause between requests")
     ap.add_argument("-v", "--verbose", action="store_true", help="driver debug log and query traces")
     args = ap.parse_args()
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.ERROR,
@@ -337,6 +411,10 @@ def main():
     try:
         if args.scenario == "handshake":
             log("ok    handshake")
+            return 0
+        if args.scenario == "failover":
+            failover(cluster, session)
+            log("workload complete")
             return 0
         r = Runner(session)
         r.schema()

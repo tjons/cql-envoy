@@ -39,7 +39,7 @@ const P = { prepare: true };
 const args = {
   hosts: '172.30.42.11', port: 9042, dc: 'dc1', proto: 4, compress: 'none',
   user: 'app_rw', pass: 'app_rw_pw', 'ro-user': 'app_ro', 'ro-pass': 'app_ro_pw',
-  scenario: 'full', verbose: false,
+  scenario: 'full', duration: 600, 'interval-ms': 20, verbose: false,
 };
 let failed = false;
 
@@ -53,11 +53,11 @@ function parseArgs(argv) {
     if (!a.startsWith('--') || !(k in args) || i + 1 >= argv.length) {
       log(`usage: workload.js [--hosts h1,h2] [--port n] [--dc dc1] [--proto 0|3|4] [--compress none]
                    [--user u] [--pass p] [--ro-user u] [--ro-pass p]
-                   [--scenario full|badcreds|handshake] [-v]`);
+                   [--scenario full|badcreds|handshake|failover] [--duration s] [--interval-ms n] [-v]`);
       process.exit(2);
     }
     const v = argv[++i];
-    args[k] = (k === 'port' || k === 'proto') ? parseInt(v, 10) : v;
+    args[k] = ['port', 'proto', 'duration', 'interval-ms'].includes(k) ? parseInt(v, 10) : v;
   }
 }
 
@@ -300,6 +300,58 @@ async function unauthorized() {
   }
 }
 
+function evt(msg) { log(`EVT ${Date.now()} ${msg}`); }
+
+// One prepared read after another for --duration seconds, reporting what the
+// driver sees, for scripts/proxied.sh failover (which kills a node meanwhile).
+// Lines are "EVT <epoch ms> <kind> ...":
+//   ready hosts=<n>                   client connected
+//   down <addr> / up <addr>           the driver's view of a host changed
+//   err <ms> <error>                  a request failed after <ms>
+//   tick ok=<n> err=<n> max_ms=<x>    once a second
+//   first <addr>                      <addr> answered a request, its first or the first in over a second
+//   idle <addr> <epoch ms>            <addr> has answered nothing for a second; its last answer was then
+// The table testbed.failover_probe is created by the harness.
+async function failover(c) {
+  c.on('hostDown', h => evt(`down ${h.address}`));
+  c.on('hostUp', h => evt(`up ${h.address}`));
+  evt(`ready hosts=${c.hosts.length}`);
+  const end = Date.now() + args.duration * 1000;
+  let ok = 0, errs = 0, maxMs = 0, i = 0, nextTick = Date.now() + 1000;
+  const last = new Map(), idle = new Set();  // when each host last answered
+  while (Date.now() < end) {
+    const start = process.hrtime.bigint();
+    let failure = null;
+    try {
+      const rs = await c.execute('SELECT v FROM failover_probe WHERE id = ?', [i % 64], P);
+      ok++;
+      const h = rs.info && rs.info.queriedHost;
+      if (h) {
+        if (Date.now() - (last.get(h) || 0) > 1000) { evt(`first ${h}`); }
+        last.set(h, Date.now());
+        idle.delete(h);
+      }
+    } catch (e) {
+      failure = e;
+      errs++;
+    }
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    if (failure) {
+      evt(`err ${ms.toFixed(1)} ${failure.name}: ${String(failure.message).replace(/\s+/g, ' ').slice(0, 200)}`);
+    }
+    i++;
+    maxMs = Math.max(maxMs, ms);
+    for (const [h, t] of last) {
+      if (Date.now() - t > 1000 && !idle.has(h)) { evt(`idle ${h} ${t}`); idle.add(h); }
+    }
+    if (Date.now() > nextTick) {
+      evt(`tick ok=${ok} err=${errs} max_ms=${maxMs.toFixed(1)}`);
+      ok = 0; errs = 0; maxMs = 0; nextTick += 1000;
+    }
+    await new Promise(r => setTimeout(r, args['interval-ms']));
+  }
+}
+
 async function main() {
   parseArgs(process.argv.slice(2));
   if (args.compress !== 'none') {
@@ -325,7 +377,7 @@ async function main() {
     log('FAIL  bad credentials were accepted');
     return 1;
   }
-  if (args.scenario !== 'full' && args.scenario !== 'handshake') {
+  if (!['full', 'handshake', 'failover'].includes(args.scenario)) {
     log(`unknown --scenario ${args.scenario}`);
     return 2;
   }
@@ -347,6 +399,11 @@ async function main() {
       const state = c.getState();
       log(`ok    handshake (open connections: ${JSON.stringify(
         state.getConnectedHosts().map(h => `${h.address}=${state.getOpenConnections(h)}`).sort())})`);
+      return 0;
+    }
+    if (args.scenario === 'failover') {
+      await failover(c);
+      log('workload complete');
       return 0;
     }
     await schema(c);

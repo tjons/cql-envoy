@@ -38,4 +38,6 @@ step binary       in_container 'bazel build //contrib/exe:envoy-static'
 cp "$HOME/cql-envoy/envoy/examples/envoy.yaml" /srv/envoy/cql-example.yaml
 step validate     in_container 'bazel-bin/contrib/exe/envoy-static --mode validate -c cql-example.yaml'
 step test-counts  in_container "grep -a -H -E 'tests? from .* ran|PASSED  .|FAILED  .' bazel-testlogs/contrib/cql_proxy/filters/network/test/cql_topology_test/test.log bazel-testlogs/contrib/cql_proxy/filters/network/test/cql_filter_test/test.log bazel-testlogs/contrib/cql_proxy/filters/network/test/config_test/test.log bazel-testlogs/contrib/cql_proxy/filters/network/test/cql_integration_test/test.log bazel-testlogs/contrib/cql_proxy/filters/network/test/cql_reject_integration_test/test.log bazel-testlogs/contrib/cql_proxy/filters/network/test/cql_topology_integration_test/test.log"
+# Copy the binary out of Bazel's tree to where scripts/proxied.sh expects it.
+step copy-binary  in_container 'cp -L bazel-bin/contrib/exe/envoy-static /build/envoy-contrib'
 echo "$(date -u +%T) ALL DONE" >> "$status"

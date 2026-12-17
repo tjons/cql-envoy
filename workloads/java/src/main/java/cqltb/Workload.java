@@ -18,6 +18,8 @@ import com.datastax.oss.driver.api.core.cql.Row;
 import com.datastax.oss.driver.api.core.cql.SimpleStatement;
 import com.datastax.oss.driver.api.core.cql.Statement;
 import com.datastax.oss.driver.api.core.metadata.Node;
+import com.datastax.oss.driver.api.core.metadata.NodeStateListener;
+import com.datastax.oss.driver.api.core.metadata.NodeStateListenerBase;
 import com.datastax.oss.driver.api.core.servererrors.InvalidQueryException;
 import com.datastax.oss.driver.api.core.servererrors.SyntaxError;
 import com.datastax.oss.driver.api.core.servererrors.UnauthorizedException;
@@ -69,6 +71,8 @@ public final class Workload {
   private static String roUser = "app_ro";
   private static String roPass = "app_ro_pw";
   private static String scenario = "full";
+  private static int duration = 600;
+  private static int intervalMs = 20;
   private static boolean verbose = false;
 
   private static boolean failed = false;
@@ -144,6 +148,9 @@ public final class Workload {
         .withLocalDatacenter(dc)
         .withAuthCredentials(u, p)
         .withKeyspace("testbed");
+    if (scenario.equals("failover")) {
+      b = b.withNodeStateListener(STATE_LOGGER);
+    }
     for (String h : hosts.split(",")) {
       b.addContactPoint(new InetSocketAddress(h, port));
     }
@@ -370,6 +377,88 @@ public final class Workload {
     }
   }
 
+  private static void evt(String msg) {
+    log("EVT " + System.currentTimeMillis() + " " + msg);
+  }
+
+  private static final NodeStateListener STATE_LOGGER = new NodeStateListenerBase() {
+    @Override
+    public void onUp(Node node) {
+      evt("up " + node.getEndPoint());
+    }
+
+    @Override
+    public void onDown(Node node) {
+      evt("down " + node.getEndPoint());
+    }
+  };
+
+  /**
+   * One prepared read after another for --duration seconds, reporting what the driver sees, for
+   * scripts/proxied.sh failover (which kills a node meanwhile). Lines are
+   * "EVT &lt;epoch ms&gt; &lt;kind&gt; ...": ready hosts=n; down addr / up addr (the driver's view of a host
+   * changed); err ms error (a request failed after ms); tick ok=n err=n max_ms=x (once a second);
+   * first addr (addr answered a request, its first or the first in over a second); idle addr ms
+   * (addr has answered nothing for a second; its last answer was at epoch ms).
+   * The table testbed.failover_probe is created by the harness.
+   */
+  private static void failover(CqlSession s) throws InterruptedException {
+    evt("ready hosts=" + s.getMetadata().getNodes().size());
+    PreparedStatement ps = s.prepare("SELECT v FROM failover_probe WHERE id = ?");
+    long end = System.currentTimeMillis() + duration * 1000L;
+    long nextTick = System.currentTimeMillis() + 1000;
+    int ok = 0;
+    int errs = 0;
+    int i = 0;
+    double maxMs = 0;
+    Map<String, Long> last = new HashMap<>(); // when each host last answered
+    Map<String, Boolean> idle = new HashMap<>();
+    while (System.currentTimeMillis() < end) {
+      long start = System.nanoTime();
+      Exception failure = null;
+      try {
+        ResultSet rs = s.execute(ps.bind(i % 64));
+        ok++;
+        Node coordinator = rs.getExecutionInfo().getCoordinator();
+        if (coordinator != null) {
+          String h = coordinator.getEndPoint().toString();
+          long now = System.currentTimeMillis();
+          if (now - last.getOrDefault(h, 0L) > 1000) {
+            evt("first " + h);
+          }
+          last.put(h, now);
+          idle.put(h, false);
+        }
+      } catch (Exception e) {
+        failure = e;
+        errs++;
+      }
+      double ms = (System.nanoTime() - start) / 1e6;
+      if (failure != null) {
+        String m = String.valueOf(failure.getMessage()).replaceAll("\\s+", " ");
+        evt(String.format("err %.1f %s: %s", ms, failure.getClass().getSimpleName(),
+            m.substring(0, Math.min(200, m.length()))));
+      }
+      i++;
+      maxMs = Math.max(maxMs, ms);
+      long now = System.currentTimeMillis();
+      for (Map.Entry<String, Long> e : last.entrySet()) {
+        if (now - e.getValue() > 1000 && !idle.getOrDefault(e.getKey(), false)) {
+          evt("idle " + e.getKey() + " " + e.getValue());
+          idle.put(e.getKey(), true);
+        }
+      }
+      if (System.currentTimeMillis() > nextTick) {
+        evt(String.format("tick ok=%d err=%d max_ms=%.1f", ok, errs, maxMs));
+        ok = 0;
+        errs = 0;
+        maxMs = 0;
+        nextTick += 1000;
+      }
+      Thread.sleep(intervalMs);
+    }
+  }
+
   private static void parseArgs(String[] a) {
     for (int i = 0; i < a.length; i++) {
       String k = a[i].replaceFirst("^--?", "");
@@ -392,13 +481,15 @@ public final class Workload {
         case "ro-user" -> roUser = v;
         case "ro-pass" -> roPass = v;
         case "scenario" -> scenario = v;
+        case "duration" -> duration = Integer.parseInt(v);
+        case "interval-ms" -> intervalMs = Integer.parseInt(v);
         default -> usage("unknown flag " + a[i - 1]);
       }
     }
     if (!compress.matches("none|snappy|lz4")) {
       usage("unknown --compress " + compress);
     }
-    if (!scenario.matches("full|badcreds|handshake")) {
+    if (!scenario.matches("full|badcreds|handshake|failover")) {
       usage("unknown --scenario " + scenario);
     }
   }
@@ -407,11 +498,11 @@ public final class Workload {
     log(err);
     log("usage: java-workload [--hosts h1,h2] [--port 9042] [--dc dc1] [--proto 0|3|4|5]"
         + " [--compress none|snappy|lz4] [--user u] [--pass p] [--ro-user u] [--ro-pass p]"
-        + " [--scenario full|badcreds|handshake] [-v]");
+        + " [--scenario full|badcreds|handshake|failover] [--duration s] [--interval-ms n] [-v]");
     System.exit(2);
   }
 
-  public static void main(String[] argv) {
+  public static void main(String[] argv) throws InterruptedException {
     parseArgs(argv);
     if (verbose) {
       System.setProperty("org.slf4j.simpleLogger.log.com.datastax.oss.driver", "debug");
@@ -449,6 +540,11 @@ public final class Workload {
           session.getContext().getProtocolVersion(), eps.size(), eps));
       if (scenario.equals("handshake")) {
         log("ok    handshake");
+        return;
+      }
+      if (scenario.equals("failover")) {
+        failover(session);
+        log("workload complete");
         return;
       }
       Workload w = new Workload(session);

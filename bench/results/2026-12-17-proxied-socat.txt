@@ -1,0 +1,212 @@
+# label=proxied-socat direct=172.30.42.11:9042 proxied=172.30.42.51:9042 image=cassandra:5.0 ops=40000 threads=32 reps=2 scope=node
+# proxy: socat stand-in: a check of the harness, NOT a measurement of the proxy; socat version 1.8.1.3 on 29 Aug 2026 21:31:03
+# host: Linux 7.1.13-402.asahi.fc44.aarch64+16k aarch64, 10 cpus, 30G RAM, page size 16384
+# run: 20261217T181042Z-socat
+## summary
+cassandra-stress direct against proxied, 2 repetitions interleaved, 40000 ops, 32 threads, scope node.
+Proxy: socat stand-in: a check of the harness, NOT a measurement of the proxy.
+Budget (PLAN 6.1): added p50 <= 0.2 ms, added p99 <= 1.0 ms.
+
+  read: 2 pairs
+    p50: direct 1.462 ms, proxied 1.574 ms, added +0.112 ms (median of pairs; range -0.339 to +0.562); direct runs differ by 0.449 ms; budget 0.2 ms: within
+    p99: direct 5.837 ms, proxied 6.580 ms, added +0.743 ms (median of pairs; range -1.741 to +3.228); direct runs differ by 3.178 ms; budget 1.0 ms: within
+    throughput: direct 14,854 op/s, proxied 15,334 op/s (+3.2%)
+    proxy CPU: 0.65 s per run, 61,975 requests per proxy CPU-second
+  write: 2 pairs
+    p50: direct 1.022 ms, proxied 1.091 ms, added +0.069 ms (median of pairs; range -0.026 to +0.163); direct runs differ by 0.172 ms; budget 0.2 ms: within
+    p99: direct 5.687 ms, proxied 5.347 ms, added -0.340 ms (median of pairs; range -2.101 to +1.421); direct runs differ by 1.454 ms; budget 1.0 ms: within
+    throughput: direct 18,426 op/s, proxied 19,832 op/s (+7.6%)
+    proxy CPU: 0.59 s per run, 67,392 requests per proxy CPU-second
+
+What makes these numbers soft:
+- One host runs the three Cassandra nodes, the cassandra-stress JVM and the proxy. They compete for
+  the same CPUs, so the proxy's cost shows up partly as less CPU for the others, and a busy
+  neighbour (a compaction, a GC, the client itself) moves p99 by more than the budget.
+- The load is closed-loop (a fixed number of client threads). Added latency lowers the request
+  rate, so direct and proxied latencies are measured at different throughputs.
+- cassandra-stress uses the Java driver 3.x and protocol v4: v5 segments, and the drivers the
+  project targets, are not what is measured.
+- The client, the proxy and the nodes share one Docker bridge: no real network, so the added hop
+  is two more veth crossings and nothing else. Real deployments add a real hop.
+- Latencies are dominated by Cassandra on small heaps (768M). Few repetitions; the first one also
+  warms Cassandra up. "direct runs differ by" above is the noise floor.
+- 'node' scope pins the client to one coordinator (whitelist) so that every request crosses the
+  proxy even without topology rewriting; it is not a measure of cluster throughput.
+- Proxy CPU is the cgroup CPU time of the proxy container over the run, including its idle work.
+  Throughput per core is requests divided by those CPU seconds, not a saturation measurement.
+
+## write direct rep1 target=172.30.42.11:9042
+Results:
+Op rate                   :   16,311 op/s  [WRITE: 16,311 op/s]
+Partition rate            :   16,311 pk/s  [WRITE: 16,311 pk/s]
+Row rate                  :   16,311 row/s [WRITE: 16,311 row/s]
+Latency mean              :    1.5 ms [WRITE: 1.5 ms]
+Latency median            :    1.1 ms [WRITE: 1.1 ms]
+Latency 95th percentile   :    3.7 ms [WRITE: 3.7 ms]
+Latency 99th percentile   :    6.4 ms [WRITE: 6.4 ms]
+Latency 99.9th percentile :   14.7 ms [WRITE: 14.7 ms]
+Latency max               :   43.5 ms [WRITE: 43.5 ms]
+Total partitions          :     40,000 [WRITE: 40,000]
+Total errors              :          0 [WRITE: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:02
+
+END
+
+## write proxied rep1 target=172.30.42.51:9042 proxy_cpu_s=0.59
+Results:
+Op rate                   :   20,676 op/s  [WRITE: 20,676 op/s]
+Partition rate            :   20,676 pk/s  [WRITE: 20,676 pk/s]
+Row rate                  :   20,676 row/s [WRITE: 20,676 row/s]
+Latency mean              :    1.3 ms [WRITE: 1.3 ms]
+Latency median            :    1.1 ms [WRITE: 1.1 ms]
+Latency 95th percentile   :    2.8 ms [WRITE: 2.8 ms]
+Latency 99th percentile   :    4.3 ms [WRITE: 4.3 ms]
+Latency 99.9th percentile :    9.9 ms [WRITE: 9.9 ms]
+Latency max               :   17.0 ms [WRITE: 17.0 ms]
+Total partitions          :     40,000 [WRITE: 40,000]
+Total errors              :          0 [WRITE: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:01
+
+END
+
+## read proxied rep1 target=172.30.42.51:9042 proxy_cpu_s=0.65
+Results:
+Op rate                   :   11,481 op/s  [READ: 11,481 op/s]
+Partition rate            :   11,481 pk/s  [READ: 11,481 pk/s]
+Row rate                  :   11,481 row/s [READ: 11,481 row/s]
+Latency mean              :    2.1 ms [READ: 2.1 ms]
+Latency median            :    1.8 ms [READ: 1.8 ms]
+Latency 95th percentile   :    4.7 ms [READ: 4.7 ms]
+Latency 99th percentile   :    7.5 ms [READ: 7.5 ms]
+Latency 99.9th percentile :   12.2 ms [READ: 12.2 ms]
+Latency max               :   19.6 ms [READ: 19.6 ms]
+Total partitions          :     40,000 [READ: 40,000]
+Total errors              :          0 [READ: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:03
+
+END
+
+## read direct rep1 target=172.30.42.11:9042
+Results:
+Op rate                   :   16,249 op/s  [READ: 16,249 op/s]
+Partition rate            :   16,249 pk/s  [READ: 16,249 pk/s]
+Row rate                  :   16,249 row/s [READ: 16,249 row/s]
+Latency mean              :    1.4 ms [READ: 1.4 ms]
+Latency median            :    1.2 ms [READ: 1.2 ms]
+Latency 95th percentile   :    2.9 ms [READ: 2.9 ms]
+Latency 99th percentile   :    4.3 ms [READ: 4.3 ms]
+Latency 99.9th percentile :    6.3 ms [READ: 6.3 ms]
+Latency max               :    8.9 ms [READ: 8.9 ms]
+Total partitions          :     40,000 [READ: 40,000]
+Total errors              :          0 [READ: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:02
+
+END
+
+## write direct rep2 target=172.30.42.11:9042
+Results:
+Op rate                   :   20,541 op/s  [WRITE: 20,541 op/s]
+Partition rate            :   20,541 pk/s  [WRITE: 20,541 pk/s]
+Row rate                  :   20,541 row/s [WRITE: 20,541 row/s]
+Latency mean              :    1.2 ms [WRITE: 1.2 ms]
+Latency median            :    0.9 ms [WRITE: 0.9 ms]
+Latency 95th percentile   :    2.7 ms [WRITE: 2.7 ms]
+Latency 99th percentile   :    5.0 ms [WRITE: 5.0 ms]
+Latency 99.9th percentile :   12.1 ms [WRITE: 12.1 ms]
+Latency max               :   14.1 ms [WRITE: 14.1 ms]
+Total partitions          :     40,000 [WRITE: 40,000]
+Total errors              :          0 [WRITE: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:01
+
+END
+
+## write proxied rep2 target=172.30.42.51:9042 proxy_cpu_s=0.60
+Results:
+Op rate                   :   18,988 op/s  [WRITE: 18,988 op/s]
+Partition rate            :   18,988 pk/s  [WRITE: 18,988 pk/s]
+Row rate                  :   18,988 row/s [WRITE: 18,988 row/s]
+Latency mean              :    1.4 ms [WRITE: 1.4 ms]
+Latency median            :    1.1 ms [WRITE: 1.1 ms]
+Latency 95th percentile   :    3.0 ms [WRITE: 3.0 ms]
+Latency 99th percentile   :    6.4 ms [WRITE: 6.4 ms]
+Latency 99.9th percentile :   21.0 ms [WRITE: 21.0 ms]
+Latency max               :   75.2 ms [WRITE: 75.2 ms]
+Total partitions          :     40,000 [WRITE: 40,000]
+Total errors              :          0 [WRITE: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:02
+
+END
+
+## read proxied rep2 target=172.30.42.51:9042 proxy_cpu_s=0.64
+Results:
+Op rate                   :   19,186 op/s  [READ: 19,186 op/s]
+Partition rate            :   19,186 pk/s  [READ: 19,186 pk/s]
+Row rate                  :   19,186 row/s [READ: 19,186 row/s]
+Latency mean              :    1.6 ms [READ: 1.6 ms]
+Latency median            :    1.3 ms [READ: 1.3 ms]
+Latency 95th percentile   :    3.6 ms [READ: 3.6 ms]
+Latency 99th percentile   :    5.7 ms [READ: 5.7 ms]
+Latency 99.9th percentile :   10.8 ms [READ: 10.8 ms]
+Latency max               :   25.7 ms [READ: 25.7 ms]
+Total partitions          :     40,000 [READ: 40,000]
+Total errors              :          0 [READ: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:02
+
+END
+
+## read direct rep2 target=172.30.42.11:9042
+Results:
+Op rate                   :   13,460 op/s  [READ: 13,460 op/s]
+Partition rate            :   13,460 pk/s  [READ: 13,460 pk/s]
+Row rate                  :   13,460 row/s [READ: 13,460 row/s]
+Latency mean              :    2.1 ms [READ: 2.1 ms]
+Latency median            :    1.7 ms [READ: 1.7 ms]
+Latency 95th percentile   :    4.8 ms [READ: 4.8 ms]
+Latency 99th percentile   :    7.4 ms [READ: 7.4 ms]
+Latency 99.9th percentile :   12.5 ms [READ: 12.5 ms]
+Latency max               :   29.6 ms [READ: 29.6 ms]
+Total partitions          :     40,000 [READ: 40,000]
+Total errors              :          0 [READ: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:02
+
+END
