@@ -1,0 +1,13 @@
+IP 172.30.42.1.44730 > 172.30.42.11.9042: Flags [S], seq 1072225575, win 64240, options [mss 1460,sackOK,TS val 4201728211 ecr 0,nop,wscale 10], length 0
+IP 172.30.42.11.9042 > 172.30.42.1.44730: Flags [S.], seq 2239297346, ack 1072225576, win 65160, options [mss 1460,sackOK,TS val 1488932898 ecr 4201728211,nop,wscale 10], length 0
+IP 172.30.42.1.35266 > 172.30.42.13.9044: Flags [S], seq 168576413, win 64240, options [mss 1460,sackOK,TS val 3890276575 ecr 0,nop,wscale 10], length 0
+IP 172.30.42.13.9044 > 172.30.42.1.35266: Flags [S.], seq 1396486401, ack 168576414, win 65160, options [mss 1460,sackOK,TS val 3771914238 ecr 3890276575,nop,wscale 10], length 0
+IP 172.30.42.1.33120 > 172.30.42.12.9043: Flags [S], seq 2292366497, win 64240, options [mss 1460,sackOK,TS val 2773540774 ecr 0,nop,wscale 10], length 0
+IP 172.30.42.1.44744 > 172.30.42.11.9042: Flags [S], seq 816599162, win 64240, options [mss 1460,sackOK,TS val 4251492479 ecr 0,nop,wscale 10], length 0
+IP 172.30.42.11.9042 > 172.30.42.1.44744: Flags [S.], seq 369014131, ack 816599163, win 65160, options [mss 1460,sackOK,TS val 2529409065 ecr 4251492479,nop,wscale 10], length 0
+IP 172.30.42.12.9043 > 172.30.42.1.33120: Flags [S.], seq 1695176111, ack 2292366498, win 65160, options [mss 1460,sackOK,TS val 1151265065 ecr 2773540774,nop,wscale 10], length 0
+IP 172.30.42.11.9042 > 172.30.42.1.44744: Flags [R.], seq 225, ack 203, win 64, options [nop,nop,TS val 2529409174 ecr 4251492588], length 0
+IP 172.30.42.11.9042 > 172.30.42.1.44730: Flags [R.], seq 35962, ack 2289, win 64, options [nop,nop,TS val 1488933105 ecr 4201728418], length 0
+IP 172.30.42.13.9044 > 172.30.42.1.35266: Flags [R.], seq 225, ack 203, win 64, options [nop,nop,TS val 3771914347 ecr 3890276684], length 0
+IP 172.30.42.12.9043 > 172.30.42.1.33120: Flags [R.], seq 225, ack 203, win 64, options [nop,nop,TS val 1151265174 ecr 2773540883], length 0
+

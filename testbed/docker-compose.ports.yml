@@ -1,0 +1,18 @@
+# Override: give each node its own CQL port (node 1 keeps 9042), so
+# system.peers_v2.native_port differs per node. A driver that honours
+# native_port dials 172.30.42.12:9043 and 172.30.42.13:9044; one that reads
+# legacy system.peers (no port column) tries :9042 there and is refused.
+#
+#   docker compose -f testbed/docker-compose.yml -f testbed/docker-compose.ports.yml \
+#     up -d --wait cassandra1 cassandra2 cassandra3
+#
+# Works on an initialised cluster (containers are recreated, data is kept).
+# Run the plain "up" command again to go back to 9042 everywhere. The fixture
+# scripts assume 9042, so do not regenerate fixtures in this mode.
+services:
+  cassandra2:
+    environment:
+      CQLTB_NATIVE_PORT: "9043"
+  cassandra3:
+    environment:
+      CQLTB_NATIVE_PORT: "9044"

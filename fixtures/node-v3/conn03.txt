@@ -1,0 +1,34 @@
+# request bytes=1042 frames=16
+> v3 s=     0 STARTUP        f=-   len=    141 CLIENT_ID=ddc45e21-2326-4b3e-bb8c-61974bff98d0 CQL_VERSION=3.0.0 DRIVER_NAME=Apache Cassandra Node.js Driver DRIVER_VERSION=4.10.0
+> v3 s=     1 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v3 s=     1 OPTIONS        f=-   len=      0
+> v3 s=     1 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.local WHERE key='local'"
+> v3 s=     1 QUERY          f=-   len=     33 cl=ONE q="SELECT * FROM system.peers"
+> v3 s=     1 QUERY          f=-   len=     44 cl=ONE q="SELECT * FROM system_schema.keyspaces"
+> v3 s=     0 QUERY          f=-   len=     52 cl=ONE q="SELECT * FROM system_virtual_schema.keyspaces"
+> v3 s=     1 REGISTER       f=-   len=     49 TOPOLOGY_CHANGE,STATUS_CHANGE,SCHEMA_CHANGE
+> v3 s=     1 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+> v3 s=     1 PREPARE        f=-   len=     36 q="SELECT * FROM users WHERE id = ?"
+> v3 s=     1 QUERY          f=-   len=     94 cl=ONE q="SELECT * FROM system_schema.tables WHERE keyspace_name='testbed' AND table_name='users'"
+> v3 s=     1 QUERY          f=-   len=     95 cl=ONE q="SELECT * FROM system_schema.columns WHERE keyspace_name='testbed' AND table_name='users'"
+> v3 s=     1 QUERY          f=-   len=     95 cl=ONE q="SELECT * FROM system_schema.indexes WHERE keyspace_name='testbed' AND table_name='users'"
+> v3 s=     1 EXECUTE        f=-   len=     57 id=1f449168b16a cl=LOCAL_QUORUM
+> v3 s=     1 PREPARE        f=-   len=     46 q="INSERT INTO users (id, name) VALUES (?, ?)"
+> v3 s=     1 EXECUTE        f=-   len=     64 id=598d33948407 cl=LOCAL_QUORUM
+# response bytes=5223 frames=16
+< v3 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v3 s=     1 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v3 s=     1 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v3 s=     1 RESULT         f=-   len=   1082 Rows cols=20
+< v3 s=     1 RESULT         f=-   len=   1090 Rows cols=9
+< v3 s=     0 RESULT         f=-   len=    108 Rows cols=1
+< v3 s=     1 RESULT         f=-   len=    696 Rows cols=3
+< v3 s=     1 READY          f=-   len=      0
+< v3 s=     1 RESULT         f=-   len=     13 Set_keyspace testbed
+< v3 s=     1 RESULT         f=-   len=     99 Prepared id=1f449168b16a
+< v3 s=     1 RESULT         f=-   len=    992 Rows cols=25
+< v3 s=     1 RESULT         f=-   len=    372 Rows cols=8
+< v3 s=     1 RESULT         f=-   len=    205 Rows cols=5
+< v3 s=     1 RESULT         f=-   len=    110 Rows cols=3
+< v3 s=     1 RESULT         f=-   len=     68 Prepared id=598d33948407
+< v3 s=     1 ERROR          f=-   len=     89 code=0x2100(Unauthorized) msg="User app_ro has no MODIFY permission on <table testbed.users> or any of its p..."

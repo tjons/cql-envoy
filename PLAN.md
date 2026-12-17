@@ -50,7 +50,7 @@ matters for mTLS. **Verified on Cassandra 5.0.9 (test bed):** the
 | Multiplexing | Up to 32k stream IDs in flight, out-of-order responses, negative IDs for EVENTs |
 | Compression | Negotiated in STARTUP. Envoy must read bodies for authz, so v1 removes compression from negotiation, and LZ4 comes later (§6.1 says why it matters). |
 | Prepared statements | The ID is an MD5 of query + keyspace and belongs to a **node** (`UNPREPARED` otherwise). The PREPARED result carries `pk_indexes` and bind types. |
-| Topology | Drivers read `system.local` / `system.peers(_v2)` and connect to every node listed. `peers_v2` carries `native_port`, which allows **ports per node on one IP**. **gocql v2.2.0: confirmed.** It queries `system.peers_v2` and uses `native_port` as the host port (`host_source.go`). **Python 3.30.1 and Java 4.19.4 (2026-12-16):** both query `system.peers_v2` (fixtures) and take the host port from `native_port` (driver source only; every test-bed node uses 9042, so it is not exercised on the wire). **Java also reads legacy `system.peers` for schema agreement**, so both tables must be rewritten and filtered alike. Node is still to check (P1). |
+| Topology | Drivers read `system.local` / `system.peers(_v2)` and connect to every node listed. `peers_v2` carries `native_port`, which allows **ports per node on one IP**. **Driver matrix (2026-12-17):** gocql v2.2.0, Python 3.30.1 and Java 4.19.4 read `peers_v2` and dial `native_port`; observed on the wire with test-bed nodes on ports 9042/9043/9044 (`docs/native-port-syn-traces/`, `testbed/docker-compose.ports.yml`). **Node.js `cassandra-driver` 4.10.0 does not:** it reads only legacy `system.peers`, dials every peer on the one configured port, and has no protocol v5 or compression, so it cannot use mirrored mode as designed. gocql and Java also read legacy `system.peers` alongside `peers_v2`, so both tables must be rewritten and filtered alike. Still untested: all nodes on one IP with different ports, which needs the proxy. |
 | Observed in fixtures | Cassandra 5.0 `SUPPORTED`: `PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta`, `COMPRESSION=snappy,lz4`. With version 0, gocql negotiates straight to v5. Cassandra attaches a **warning to every PREPARE made under `USE <keyspace>`**, so warning-flag parsing is a hot-path concern. Batch-size warnings only fire for multi-partition batches. |
 
 ---
@@ -156,8 +156,8 @@ and `REGISTER` behave exactly as they do with a direct connection.
   the control plane. It must be stable for the life of a node and identical across
   every Envoy replica behind the VIP.
 - **Contact point vs. `system.local` (observed for Python 3.30.1 and Java
-  4.19.4, `fixtures/*-v5-contact-alias`; gocql and Node still to check):** both
-  drivers keep the **contact address** as the endpoint of whichever node the
+  4.19.4; also gocql v2.2.0 and Node 4.10.0, `fixtures/*-contact-alias`):** all
+  four drivers keep the **contact address** as the endpoint of whichever node the
   control connection reached, ignore that node's address in `system.local`, and
   open that node's pool connections to the contact address too. No duplicate
   host appears. **Open problem for mirrored mode (inferred, not tested):** with
@@ -178,18 +178,44 @@ one port**
   driver's behavior and is not the default.**
 
 ### 4.5 Topology rewriting details
+
+Implemented in `topology/` and tested against every fixture stream; see
+`topology/README.md` for the API and the reasoning behind each choice.
+
 - Rewrite rows of `system.local`, `system.peers` and `system.peers_v2`:
   `rpc_address`/`native_address` → VIP, `native_port` → the mapped port
   (`peers_v2` only), and drop rows not in EDS. Keep tokens, host_id, DC, rack,
   schema_version and release_version unchanged.
-- Rewrite the addresses in EVENT payloads: map them in `TOPOLOGY_CHANGE` /
-  `STATUS_CHANGE` (inet, port) and drop events for nodes not in EDS.
-- Legacy `system.peers` has no port column. In mirrored mode, drivers that read
-  only `peers` would get the wrong port, so detect this and recommend collapsed
-  mode for them.
-- Rewriting is limited to these few result sets and events, matched by
-  query-string fingerprint on PREPARE/QUERY. Every other result passes through
-  without decoding.
+- **`peer` is not rewritten.** Java sends it back in `WHERE peer = ...` lookups
+  and gocql keys its host map on it. The cost: clients can still see the nodes'
+  internode addresses.
+- **`system.local` carries `VIP:<this node's port>`**, not the contact port.
+  Drivers ignore it for connecting, but Java matches events against it.
+- **The contact port must not equal any node's port** unless it always routes to
+  that node: Java drops a peer whose rewritten address and port equal its
+  control endpoint.
+- Queries are matched by a cheap classifier on QUERY/PREPARE, and the result's
+  own keyspace and table metadata decide, so unqualified names after
+  `USE system` work. Prepared statements are tracked across connections, since
+  drivers prepare on one pool connection and execute on another.
+- Rewrite the addresses in EVENT payloads (`TOPOLOGY_CHANGE` /
+  `STATUS_CHANGE`) to the same `VIP:<node port>` values. Drop events for nodes
+  not in EDS, and for addresses not yet known: a driver then learns of a brand
+  new node only at its next full refresh, unless EDS supplies the nodes' real
+  addresses up front.
+- **gocql and events (tentative):** gocql matches `STATUS_CHANGE` by IP against
+  `peer`/`broadcast_address`, not by native address and port, so with rewritten
+  events it would ignore DOWN. The rewriter can keep original event addresses
+  per connection (chosen from STARTUP `DRIVER_NAME`). Read from gocql v2.0.0
+  source; confirm against v2.2.0 and test through the proxy.
+- **Legacy-only clients:** gocql and Java read `system.peers` routinely, so the
+  signal for "cannot use mirrored mode" is a client that reads `peers` and never
+  `peers_v2` (the Node driver). Those need collapsed mode, or a client-side
+  address translator (untested).
+- **Not rewritten:** `SELECT JSON`, aliased or computed address columns, and
+  other address-exposing tables such as `system_views.gossip_info`. The rewrite
+  is for routing, not a security boundary.
+- Every other result passes through without decoding.
 
 ### 4.6 Upstream discovery and health
 - Nodes come from EDS, k8s or DNS. The control plane derives per-node routes and

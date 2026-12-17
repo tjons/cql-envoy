@@ -1,0 +1,10 @@
+{
+  "name": "cqltb-workload-node",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Node.js driver workload for the cql-envoy test bed",
+  "main": "workload.js",
+  "dependencies": {
+    "cassandra-driver": "4.10.0"
+  }
+}

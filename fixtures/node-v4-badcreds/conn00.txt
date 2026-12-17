@@ -1,0 +1,6 @@
+# request bytes=187 frames=2
+> v4 s=     0 STARTUP        f=-   len=    141 CLIENT_ID=8e389ace-729d-40e0-8d0e-90d8e70e670a CQL_VERSION=3.0.0 DRIVER_NAME=Apache Cassandra Node.js Driver DRIVER_VERSION=4.10.0
+> v4 s=     1 AUTH_RESPONSE  f=-   len=     28 token=<24 bytes, redacted>
+# response bytes=127 frames=2
+< v4 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=     1 ERROR          f=-   len=     60 code=0x0100(Bad_credentials) msg="Provided username app_rw and/or password are incorrect"

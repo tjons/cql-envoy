@@ -1,7 +1,11 @@
 # CQL test bed: 3-node Cassandra cluster (one DC, three racks) with
 # PasswordAuthenticator, CassandraAuthorizer and audit logging (FileAuditLogger).
 #
-#   docker compose -f testbed/docker-compose.yml up -d --wait
+#   docker compose -f testbed/docker-compose.yml up -d --wait cassandra1 cassandra2 cassandra3
+#   docker compose -f testbed/docker-compose.yml run --rm init     # first start only
+#
+# The same "up" command restarts an already initialised cluster (stop/start or
+# down/up without -v).
 #
 # Nodes get fixed IPs on bridge "cqltb0" so captures and fixtures are reproducible,
 # and the host can reach them directly (native Linux docker).
@@ -16,8 +20,14 @@ x-cassandra: &cassandra
   command: ["cassandra", "-f"]
   volumes:
     - ./cassandra/entrypoint.sh:/testbed/entrypoint.sh:ro
+  # Healthy = this node has joined the ring and serves CQL. The check must not
+  # log in: once init.cql has set system_auth to RF=3, authentication needs a
+  # quorum of replicas, which a restarting first node cannot have while the
+  # other two wait for it to become healthy (the restart would never finish).
+  # The native transport only starts after bootstrap/join completes, so the
+  # depends_on chain below still brings new nodes into the ring one at a time.
   healthcheck:
-    test: ["CMD-SHELL", "cqlsh -u cassandra -p cassandra -e 'SELECT release_version FROM system.local' >/dev/null 2>&1"]
+    test: ["CMD-SHELL", "nodetool info 2>/dev/null | grep -Eq '^Native Transport active *: true'"]
     interval: 10s
     timeout: 20s
     retries: 30

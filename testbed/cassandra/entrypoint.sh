@@ -17,4 +17,11 @@ sed -i -E '/^audit_logging_options:/,/^[a-z]/{
   s/class_name: BinAuditLogger/class_name: FileAuditLogger/
 }' "$conf"
 
+# Optional: a CQL port other than 9042 for this node (docker-compose.ports.yml).
+# The node then advertises it as native_port in other nodes' system.peers_v2,
+# which is what shows whether a driver honours that column.
+if [[ -n "${CQLTB_NATIVE_PORT:-}" ]]; then
+  sed -i -E "s/^native_transport_port:.*/native_transport_port: ${CQLTB_NATIVE_PORT}/" "$conf"
+fi
+
 exec docker-entrypoint.sh "$@"
