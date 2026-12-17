@@ -288,11 +288,18 @@ authorization:
 ### 5.2 Getting partition keys
 | Request | Where the key comes from |
 |---|---|
-| EXECUTE | Bound values at `pk_indexes` from cached PREPARED metadata |
+| EXECUTE | Positions from the **parsed statement** cached at PREPARE; PREPARED metadata (`pk_indexes`, bind specs) supplies only which columns form the key and their types |
 | QUERY with literals | Cached parse result plus schema-cache types |
 | QUERY with bound values | Positions from the parse, types from the schema cache |
 | BATCH | Every statement. Deny the whole batch if any is denied. |
-| `INSERT … JSON` | Parse the JSON for the key columns |
+| `INSERT … JSON` | Parse the JSON for the key columns (not implemented; reported as unrestricted, so denied under `require_partition_key`) |
+
+**Never check only the `pk_indexes` positions (found 2026-12-17).** Cassandra
+reports one index per key column, the *last* marker for it. For
+`WHERE tenant_id IN (?, ?)` it returns `[1]`, so binding `('evil', 'acme')`
+would pass a check of position 1 while the query reads `evil`. The analyzer
+(`analyzer/`) takes every position from the parse and checks all of them. A
+PREPARED result with `pk_indexes` is also a passive schema-cache source.
 
 Unknown prepared ID on a constrained table → `UNPREPARED`, and the driver
 re-prepares through Envoy. Drivers already handle this, so it's invisible to
@@ -303,6 +310,23 @@ the client.
 restriction (scans, `ALLOW FILTERING`, SAI, `token()` ranges); comparing values
 by type; the **LWT read leak** (a failed `IF` returns the current row); views and
 indexes with different key layouts; never authorize by prepared ID alone.
+
+Rules that follow from the analyzer work (`analyzer/README.md`):
+- **Unknown target means deny.** If a statement is unparseable and its table
+  could not be read (or a batch's targets are incomplete), deny it for any
+  principal that has partition-key constraints, since a constrained table may
+  be involved.
+- **Key values written as expressions** (function calls, casts, arithmetic)
+  count as not restricted.
+- **Current keyspace** comes from the server's `Set_keyspace` result, not from
+  the `USE` request, and from the v5 per-request keyspace flag.
+- **Prepared cache** is per cluster, shared across connections, and overwritten
+  on every PREPARED result, so a dropped and recreated table cannot be checked
+  against a stale key.
+- **Views and indexes** name a different table or key layout; the policy layer
+  must map them to base tables or deny them.
+- **LWT by a write-only principal** returns the current row on a failed `IF`;
+  whether to allow it is a policy decision still to make (§9).
 
 ---
 
@@ -356,7 +380,7 @@ Design choices that serve the budget:
 | | **Progress (2026-12-03):** ✅ 3-node 5.0 test bed (auth, authz, audit). ✅ gocql fixtures for v3/v4/v5, negotiation, snappy, lz4 (v4 and v5) and bad credentials; all decode with `tools/cqldump.py`, v5 CRCs valid. ✅ Direct baseline (`bench/results/2026-12-03-direct.txt`). The upstream issue draft (`docs/upstream-issue-draft.md`) stays local and will not be posted. ✅ Python and Java 4.x driver fixtures (2026-12-16). ✅ generic_proxy spike (`docs/generic-proxy-spike.md`): bespoke filter recommended. ⏳ Envoy build env: Hetzner VM code in `infra/`, not yet applied. | |
 | **P1: spikes** ✅ | (a) generic_proxy questions (§3); (b) a **driver compatibility matrix for mirrored mode** | Done 2026-12-16: bespoke filter (§3). gocql, Python and Java use `peers_v2` and `native_port`; Node and the gocql contact-point run are in progress. |
 | **P2: codec** ✅ | §4.1: v3/v4 frames, **v5 segments**, header-only fast path, typed bodies, fuzzer (`codec/`) | Done 2026-12-16: every uncompressed fixture round-trips byte-for-byte; fuzzer clean. No compressor on the write side. |
-| **P2b: libraries (local, no Envoy)** | Topology rewriter (§4.5) in `topology/`; statement analyzer (§4.2) and typed value comparison in `analyzer/` | Fixture-driven tests pass; fuzzers clean |
+| **P2b: libraries (local, no Envoy)** ✅ | Topology rewriter (§4.5) in `topology/`; statement analyzer (§4.2) and typed value comparison in `analyzer/` | Done 2026-12-17: fixture-driven tests pass under sanitizers; analyzer fuzzer clean |
 | **P3: mirrored proxy MVP** | The Envoy filter in `contrib/` (§3) on the build VM: contact port and per-node ports; bound passthrough through `tcp_proxy`; **v4 and v5**; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI. Settles the contact-port problem (§4.4) and the open items in §3. | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |
 | **P4: authz v1** | Analyzer wired in (parsed at PREPARE); keyspace/table/operation constraints; `Unauthorized` on the stream | Policy matrix; budget still met |
 | **P5: authz v2** | Schema cache (passive, active optional); partition-key extraction; `require_partition_key`; §5.3 pitfalls | Partition-key matrix; budget still met |
@@ -394,5 +418,7 @@ fork of `envoyproxy/envoy` under `contrib/`.
 4. Partition-key policy values: static lists, or derived from identity (for
    example tenant from the SPIFFE path or role name)?
 5. ~~Target servers~~ **Decided 2026-12-16: Cassandra 5.0 and later only.** No 4.x work.
-6. (Deferred, §4.7) Would the SPIFFE trust-domain operator issue Envoy a
+6. May a principal with write-only access run conditional (LWT) writes, given
+   that a failed `IF` returns the current row?
+7. (Deferred, §4.7) Would the SPIFFE trust-domain operator issue Envoy a
    name-constrained intermediate CA?
