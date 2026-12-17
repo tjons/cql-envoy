@@ -78,16 +78,28 @@ rewriter and statement analyzer to come).
    private patches to core Envoy, since nothing from this project goes
    upstream.
 
-**Still to prove on the build VM:**
-- Swallowing one request and injecting a local `ERROR` on its stream while the
-  connection stays open. The pieces exist (`injectWriteDataToFilterChain`), but
-  there is no in-tree precedent; `postgres_proxy` injects and then closes.
-- Ordering of an injected reply against in-flight upstream writes, especially
-  inside v5 segments.
-- `tcp_proxy` flow control with a filter holding a partial frame, and getting
-  the upstream host for per-request access logs.
-- Fallback if `tcp_proxy` is too rigid: a terminal filter that owns its
-  upstream through the TCP connection pool.
+**First build (2026-12-17, `envoy/`, Envoy `3509bdc5`, 8-vCPU VM):** the
+skeleton filter compiled and its tests passed on the first run: 47 unit tests
+(fixture replays through the filter), 7 config tests, 16 pass-through
+integration tests (v4 and v5 through `tcp_proxy`), and the 20-test
+swallow-and-inject experiment. The contrib binary with the filter validates
+`envoy/examples/envoy.yaml`.
+
+**Proven by those tests, against Envoy's fake upstream:** a request can be
+swallowed, a local `ERROR` injected on its stream, and the connection kept
+open with the next request round-tripping, for v4 and v5; the injected reply
+does not interleave with an in-flight server frame.
+
+**Still open:**
+- The same against a real Cassandra node and real drivers: the fake upstream
+  does not check v5 segment CRCs after the filter re-segments a request.
+- A local reply waits for the server's current frame to end, so it can be
+  delayed behind a large result. The codec needs to report frame-end offsets.
+- Flow control: local replies fill the downstream write buffer, which
+  `tcp_proxy`'s watermarks do not cover; a client flooding rejected requests
+  without reading is unbounded.
+- Getting the upstream host for per-request access logs.
+- Envoy's format, proto-format and clang-tidy checks have not been run.
 
 **DSE version probes (decided 2026-12-17).** The Python and Java drivers open
 with OPTIONS at DSE versions 0x42 then 0x41, each on a new connection, and rely
@@ -388,6 +400,7 @@ Design choices that serve the budget:
 | **P1: spikes** ✅ | (a) generic_proxy questions (§3); (b) a **driver compatibility matrix for mirrored mode** | Done 2026-12-16: bespoke filter (§3). gocql, Python and Java use `peers_v2` and `native_port`; Node and the gocql contact-point run are in progress. |
 | **P2: codec** ✅ | §4.1: v3/v4 frames, **v5 segments**, header-only fast path, typed bodies, fuzzer (`codec/`) | Done 2026-12-16: every uncompressed fixture round-trips byte-for-byte; fuzzer clean. No compressor on the write side. |
 | **P2b: libraries (local, no Envoy)** ✅ | Topology rewriter (§4.5) in `topology/`; statement analyzer (§4.2) and typed value comparison in `analyzer/` | Done 2026-12-17: fixture-driven tests pass under sanitizers; analyzer fuzzer clean |
+| **P3a: filter skeleton** ✅ | Pass-through filter in `envoy/`: decode, per-connection state, stats, tests, local-error injection behind an experimental flag | Done 2026-12-17: builds and passes on the VM |
 | **P3: mirrored proxy MVP** | The Envoy filter in `contrib/` (§3) on the build VM: contact port and per-node ports; bound passthrough through `tcp_proxy`; **v4 and v5**; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI. Settles the contact-port problem (§4.4) and the open items in §3. | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |
 | **P4: authz v1** | Analyzer wired in (parsed at PREPARE); keyspace/table/operation constraints; `Unauthorized` on the stream | Policy matrix; budget still met |
 | **P5: authz v2** | Schema cache (passive, active optional); partition-key extraction; `require_partition_key`; §5.3 pitfalls | Partition-key matrix; budget still met |
