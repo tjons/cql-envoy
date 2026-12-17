@@ -1,11 +1,13 @@
 # Plan: CQL (Cassandra Native Protocol) Proxy for Envoy
 
-Status: **draft v5 (2026-12-17). Requirements settled (§1). Target is Cassandra
-5.0 and later only. Architecture decided: a bespoke inline filter in front of
-`tcp_proxy` (§3). Default topology mode is "mirrored" (§4.4). mTLS identity
-delegation is deferred (§4.7). Phase 0 and the spikes are done; the codec exists
-(`codec/`). Next: topology rewriter, statement analyzer, then the Envoy filter
-on the build VM (§7).**
+Status: **draft v6 (2026-12-17). Priorities reset by the owner: first get
+(1) proxying, (2) observability and (3) transparent mTLS working.
+Query-level authorization (R2, §4.2, §4.3, §5) is suspended; its libraries
+(`analyzer/`, `authz/`, `schema/`) are parked as they stand and are not wired
+into the filter. Target is Cassandra 5.0 and later only. Architecture: a
+bespoke inline filter in front of `tcp_proxy` (§3). Mirrored mode is
+address-per-node (§4.4). The pass-through filter builds and passes its tests
+on the build VM; topology rewriting is being wired in (§7).**
 
 > Several claims below come from memory of the Envoy and Cassandra codebases,
 > driver behavior, and the CQL specs (`native_protocol_v4.spec`,
@@ -19,14 +21,14 @@ on the build VM (§7).**
 | # | Requirement | What it means for the design |
 |---|---|---|
 | R1 | **Observability**: protocol stats, latency, errors, per-request access logs | Every request is decoded and matched to its response |
-| R2 | **Access management** at **keyspace + table + partition-key** granularity | Envoy parses statements and refuses individual requests with a CQL error. It **adds to** Cassandra's role grants and never replaces them. |
+| R2 | **(Suspended 2026-12-17)** **Access management** at **keyspace + table + partition-key** granularity | Envoy parses statements and refuses individual requests with a CQL error. It **adds to** Cassandra's role grants and never replaces them. |
 | R3 | **Traffic management**: clients configure **one VIP** as the contact point, and service discovery decides which nodes are reachable | Envoy rewrites the topology drivers see (§4.5) |
 | R4 | **Existing username/password drivers keep working unmodified** | The auth handshake passes through, whatever the authenticator |
 | R5 | **Cassandra role permissions and audit are kept** | Every upstream connection authenticates **as the client's own role**. No shared service account for client traffic. |
 | R6 | **No change in experience or performance** compared with a driver connected directly | Keep driver-side token awareness, per-host pools, retries and speculative execution. A strict latency budget for the proxy hop (§6.1). |
 | C1 | **Cassandra nodes are not touched**: no plugins, config or truststore changes | Rules out Cassandra-side auth plugins and transparent-source-IP tricks |
 | C2 | **No SPIRE assumed**, only the SPIFFE framework (X.509 SVIDs, trust domains, trust bundles) | Rules out the SPIRE Delegated Identity API |
-| D1 | mTLS identity delegation to Cassandra is **deferred** | mTLS clients keep sending username/password until it's built (§4.7) |
+| D1 | mTLS is **back in scope as the third priority** (2026-12-17); what "transparent" must mean is being settled (§4.7) | mTLS clients keep sending username/password until it's built (§4.7) |
 
 **Audit identity.** Cassandra's audit log records the **authenticated role**
 (`user:`) for each event, along with source and destination addresses. Every
@@ -435,8 +437,10 @@ Design choices that serve the budget:
 | **P2b: libraries (local, no Envoy)** ✅ | Topology rewriter (§4.5) in `topology/`; statement analyzer (§4.2) and typed value comparison in `analyzer/` | Done 2026-12-17: fixture-driven tests pass under sanitizers; analyzer fuzzer clean |
 | **P3a: filter skeleton** ✅ | Pass-through filter in `envoy/`: decode, per-connection state, stats, tests, local-error injection behind an experimental flag | Done 2026-12-17: builds and passes on the VM |
 | **P3: mirrored proxy MVP** | The Envoy filter in `contrib/` (§3) on the build VM: contact port and per-node ports; bound passthrough through `tcp_proxy`; **v4 and v5**; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI. Settles the contact-port problem (§4.4) and the open items in §3. | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |
-| **P4: authz v1** | Analyzer wired in (parsed at PREPARE); keyspace/table/operation constraints; `Unauthorized` on the stream | Policy matrix; budget still met |
-| **P5: authz v2** | Schema cache (passive, active optional); partition-key extraction; `require_partition_key`; §5.3 pitfalls | Partition-key matrix; budget still met |
+| **P3b: mirrored proxying** | Topology rewriting wired into the filter (address-per-node, static node map); end-to-end runs with gocql, Python, Java and Node on the test bed through `scripts/proxied.sh`; failover behaviour; audit log shows the real roles | Driver suites pass through the proxy; contact-address behaviour settled |
+| **P3c: observability** | Per-request access logs, latency histograms (upstream vs. total), stats by opcode and error code, tracing spans (§6.2); first proxied benchmark against §6.1 | Fields and stats verified against workloads; budget measured |
+| **P3d: transparent mTLS** | §4.7, scope to be confirmed | To be defined |
+| **Suspended: query-level authz** | Was P4 (keyspace/table/operation) and P5 (partition keys, schema cache). Libraries exist: `analyzer/`, `authz/`, `schema/`. The local-error injection they need is proven in the filter behind an experimental flag. | Resume on the owner's word |
 | **P6: collapsed mode** | Single-node façade for legacy clients | Works for drivers without peers_v2 |
 | **P7: breadth** | LZ4 on the write side (earlier if §6.1 needs it), ext_authz, tracing, per-table stats | As needed |
 | **Deferred** | mTLS identity delegation (§4.7) | Needs the trust-domain CA decision |
