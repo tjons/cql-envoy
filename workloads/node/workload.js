@@ -25,6 +25,7 @@
 // failure exits non-zero.
 'use strict';
 
+const fs = require('fs');
 const cassandra = require('cassandra-driver');
 const { types } = cassandra;
 const codes = types.responseErrorCodes;
@@ -40,6 +41,8 @@ const args = {
   hosts: '172.30.42.11', port: 9042, dc: 'dc1', proto: 4, compress: 'none',
   user: 'app_rw', pass: 'app_rw_pw', 'ro-user': 'app_ro', 'ro-pass': 'app_ro_pw',
   scenario: 'full', duration: 600, 'interval-ms': 20, verbose: false,
+  // TLS: off unless --tls-ca is given.
+  'tls-ca': '', 'tls-cert': '', 'tls-key': '', 'tls-server-name': '', 'tls-verify-host': 'true',
 };
 let failed = false;
 
@@ -53,7 +56,8 @@ function parseArgs(argv) {
     if (!a.startsWith('--') || !(k in args) || i + 1 >= argv.length) {
       log(`usage: workload.js [--hosts h1,h2] [--port n] [--dc dc1] [--proto 0|3|4] [--compress none]
                    [--user u] [--pass p] [--ro-user u] [--ro-pass p]
-                   [--scenario full|badcreds|handshake|failover] [--duration s] [--interval-ms n] [-v]`);
+                   [--scenario full|badcreds|handshake|failover] [--duration s] [--interval-ms n] [-v]
+                   [--tls-ca ca.pem [--tls-cert c.pem --tls-key k.pem] [--tls-server-name n] [--tls-verify-host true|false]]`);
       process.exit(2);
     }
     const v = argv[++i];
@@ -61,8 +65,25 @@ function parseArgs(argv) {
   }
 }
 
+// The driver hands sslOptions to tls.connect(). The chain is always verified
+// (rejectUnauthorized). The name Node checks is --tls-server-name if set,
+// otherwise the address of the connection (contact point or discovered peer),
+// which needs an IP SAN in the certificate; Node sends no SNI for an address.
+function sslOptions() {
+  if (!args['tls-ca']) return undefined;
+  const o = { ca: [fs.readFileSync(args['tls-ca'])], rejectUnauthorized: true };
+  if (args['tls-cert']) {
+    o.cert = fs.readFileSync(args['tls-cert']);
+    o.key = fs.readFileSync(args['tls-key']);
+  }
+  if (args['tls-server-name']) o.servername = args['tls-server-name'];
+  if (args['tls-verify-host'] !== 'true') o.checkServerIdentity = () => undefined;
+  return o;
+}
+
 function newClient(user, password) {
   const client = new cassandra.Client({
+    sslOptions: sslOptions(),
     contactPoints: args.hosts.split(','),
     localDataCenter: args.dc,
     keyspace: 'testbed',

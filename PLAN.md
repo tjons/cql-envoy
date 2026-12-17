@@ -307,10 +307,38 @@ plus testing. The filter sees plaintext either way. To build and prove:
 **Not in scope: identity delegation.** Having Cassandra authenticate the
 client's certificate identity through Envoy (so the client sends no password)
 needs Envoy to mint per-connection certificates from an intermediate CA of the
-trust domain. That stays deferred. With Cassandra's `MutualTlsAuthenticator`,
-every connection through Envoy would map to Envoy's own role, so mTLS-only
-authentication on Cassandra cannot be used behind the proxy until then;
-`PasswordAuthenticator` or `MutualTlsWithPasswordFallbackAuthenticator` can.
+trust domain. That stays deferred.
+
+**Which Cassandra authenticators work behind a TLS-originating Envoy (tested on
+5.0.9, 2026-12-17):**
+- `PasswordAuthenticator`: works. The client's role reaches Cassandra and the
+  audit log (R5). **This is the only one that does.**
+- `MutualTlsWithPasswordFallbackAuthenticator`: does **not** work. It falls
+  back to passwords only on plaintext connections. With Envoy presenting its
+  certificate, every login either fails (Envoy's identity not mapped) or
+  becomes Envoy's mapped role whatever password the client sent.
+- `MutualTlsAuthenticator`: by the same logic every connection would be
+  Envoy's role. Not run.
+
+**What the nodes need (C1):** when nodes require client certificates, they must
+trust the CA that issued Envoy's client certificate. That is truststore
+content, not a plugin or config change, but it is a dependency on the nodes.
+
+**Proven locally with stock Envoy and no `cql_proxy` (TLS sits around the
+filter):** both modes pass the harness's `tls` scenario with all four drivers,
+including the refusals (client without or with an untrusted certificate, Envoy
+without or with an untrusted certificate, a node presenting another node's
+certificate). Still to run on the VM with the filter in the chain.
+
+Details that matter for deployment:
+- Envoy's downstream certificate needs a SAN for the contact address and every
+  advertised node address, because drivers verify the address they dial.
+- Node certificates are validated per endpoint (exact SAN per node), so the
+  contact cluster cannot be satisfied by "some node's" certificate.
+- In `both` mode `tcp_proxy` should connect upstream only after the client's
+  TLS handshake, or refused clients still cause an authenticated Envoy-to-node
+  connection. Whether the filter copes with the upstream not existing yet when
+  it first reads is untested.
 
 ---
 

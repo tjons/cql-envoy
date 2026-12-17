@@ -1,0 +1,59 @@
+# Override: the TLS variant of the test bed. Every node serves CQL on 9042 over
+# TLS only and requires a client certificate issued by the test CA
+# (client_encryption_options: enabled, optional: false, require_client_auth:
+# true). Authentication is unchanged: PasswordAuthenticator, the same roles.
+# Internode traffic, JMX (nodetool, the healthcheck) and the audit log are as
+# in the plain test bed.
+#
+#   testbed/tls/gen-certs.sh        # once; writes testbed/tls/certs/ (not in git)
+#   docker compose -f testbed/docker-compose.yml -f testbed/docker-compose.tls.yml \
+#     up -d --wait cassandra1 cassandra2 cassandra3
+#   docker compose -f testbed/docker-compose.yml -f testbed/docker-compose.tls.yml \
+#     run --rm init                 # first start only
+#
+# Works on an initialised cluster (containers are recreated, data is kept). Run
+# the plain "up" command again to go back to plaintext. The fixture scripts,
+# scripts/bench.sh and scripts/proxied.sh with TLS_MODE=off need the plain test
+# bed; scripts/proxied.sh with TLS_MODE=upstream or both needs this one.
+#
+# Why TLS only, and one port:
+# - optional: true would accept TLS and plaintext on 9042. A peer without a
+#   certificate could then simply not use TLS, and "Cassandra refuses a proxy
+#   that has no certificate" could not be tested.
+# - A separate TLS port (native_transport_port_ssl) is marked deprecated in
+#   the 5.0 cassandra.yaml, and system.peers_v2 has one native_port per node,
+#   so a driver connected over TLS could not learn its peers' TLS port (not
+#   tried).
+#
+# Environment, for the experiment described in README.md ("Cassandra's
+# certificate authenticators behind the proxy"); scripts/proxied.sh expects the
+# defaults except where it says otherwise:
+#   CQLTB_AUTHENTICATOR=mtls-fallback | mtls   default: password
+#   CQLTB_TLS=optional                         also plaintext on 9042 (default: required)
+#   CQLTB_TLS_CLIENT_AUTH=false                nodes ask for no client certificate (default: true)
+#
+# cqlsh against this test bed, from a container with the certificates:
+#   docker run --rm --network cqltb -v "$PWD/testbed/tls/certs:/tls:ro" cassandra:5.0 \
+#     cqlsh --ssl --cqlshrc /tls/cqlshrc 172.30.42.11 -u cassandra -p cassandra
+x-tls-env: &tls-env
+  CQLTB_TLS: ${CQLTB_TLS:-required}
+  CQLTB_TLS_CLIENT_AUTH: ${CQLTB_TLS_CLIENT_AUTH:-true}
+  CQLTB_AUTHENTICATOR: ${CQLTB_AUTHENTICATOR:-password}
+
+services:
+  cassandra1:
+    environment: *tls-env
+    volumes:
+      - ./tls/certs:/tls:ro
+  cassandra2:
+    environment: *tls-env
+    volumes:
+      - ./tls/certs:/tls:ro
+  cassandra3:
+    environment: *tls-env
+    volumes:
+      - ./tls/certs:/tls:ro
+  init:
+    entrypoint: ["cqlsh", "--ssl", "--cqlshrc", "/tls/cqlshrc", "172.30.42.11", "-u", "cassandra", "-p", "cassandra", "-f", "/init/init.cql"]
+    volumes:
+      - ./tls/certs:/tls:ro

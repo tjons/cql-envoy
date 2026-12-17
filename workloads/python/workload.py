@@ -19,6 +19,7 @@ failure exits non-zero.
 import argparse
 import datetime
 import logging
+import ssl
 import sys
 import time
 import uuid
@@ -63,6 +64,18 @@ def new_cluster(user, password):
     )
     if args.proto:
         kw["protocol_version"] = args.proto  # explicit version: no downgrade
+    if args.tls_ca:
+        # The chain is always verified. With --tls-verify-host the driver also
+        # checks the name: --tls-server-name if set, otherwise the address of
+        # each connection (contact point or discovered peer), so the
+        # certificate needs an IP SAN for every such address.
+        ctx = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=args.tls_ca)
+        ctx.check_hostname = args.tls_verify_host
+        if args.tls_cert:
+            ctx.load_cert_chain(args.tls_cert, args.tls_key)
+        kw["ssl_context"] = ctx
+        if args.tls_server_name:
+            kw["ssl_options"] = {"server_hostname": args.tls_server_name}
     return Cluster(**kw)
 
 
@@ -379,7 +392,15 @@ def main():
     ap.add_argument("--duration", type=int, default=600, help="failover scenario: seconds to run")
     ap.add_argument("--interval-ms", type=int, default=20, help="failover scenario: pause between requests")
     ap.add_argument("-v", "--verbose", action="store_true", help="driver debug log and query traces")
+    ap.add_argument("--tls-ca", help="PEM file with the CA(s) that issued the server certificates; enables TLS")
+    ap.add_argument("--tls-cert", help="PEM client certificate (mutual TLS)")
+    ap.add_argument("--tls-key", help="PEM private key of --tls-cert")
+    ap.add_argument("--tls-server-name", help="name to verify in every server certificate, also sent as SNI "
+                                              "(default: the address of the connection)")
+    ap.add_argument("--tls-verify-host", default="true", choices=["true", "false"],
+                    help="check the server certificate against the address or --tls-server-name")
     args = ap.parse_args()
+    args.tls_verify_host = args.tls_verify_host == "true"
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.ERROR,
                         format="      %(name)s %(levelname)s %(message)s")
     if not args.verbose:

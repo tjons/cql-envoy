@@ -4,6 +4,7 @@
 #
 #   scripts/proxied.sh <scenario>...        one proxy start for all of them
 #   scripts/proxied.sh all                  passthrough audit stats mirrored bench failover
+#                                           (and tls, when TLS_MODE is not off)
 #
 #   passthrough  every driver workload (gocql, python, java, node; each protocol
 #                version and compression it supports) direct and through the
@@ -21,6 +22,16 @@
 #                PLAN 6.1 budget, with the proxy's CPU time
 #   failover     one node killed under load, direct and proxied: time for each
 #                driver to stop using it, mark it down, mark it up and use it again
+#   tls          transparent mTLS (PLAN 4.7), for the TLS_MODE of the run: every
+#                driver workload direct (mTLS to the node) and through the proxy;
+#                the audit log still shows the client's role, with the proxy as
+#                source; a packet capture shows which legs are TLS; in "both"
+#                the access log shows each client certificate's SPIFFE ID; and
+#                what must be refused is refused: a client with no certificate,
+#                one from another CA, a plaintext client (Envoy, "both"); Envoy
+#                with no certificate or an untrusted one (Cassandra); a node
+#                with another node's certificate (Envoy). The last three run
+#                against a second, deliberately broken Envoy at TLS_FAULT_IP.
 #
 # Needs the test bed up and initialised (README quick start), docker, python3,
 # curl, and go when gocql is among DRIVERS. Uses no sudo. It always stops the
@@ -49,7 +60,33 @@
 #   PROXY_KIND=socat
 #     Plain TCP forwarders (alpine/socat) on the same address and ports, the
 #     contact endpoint going to node 1. For dry runs of this harness where the
-#     Envoy binary cannot run; stats and mirrored are skipped.
+#     Envoy binary cannot run; stats and mirrored are skipped. socat here
+#     neither originates nor terminates TLS: with TLS_MODE other than off every
+#     scenario is skipped.
+#
+# TLS (PLAN 4.7; Cassandra's authentication is untouched, clients still log in
+# with their own role and password)
+#   TLS_MODE=off (default)   plaintext on both hops; needs the plain test bed
+#   TLS_MODE=upstream        clients -> Envoy plaintext, Envoy -> nodes mutual TLS
+#   TLS_MODE=both            mutual TLS on both hops; Envoy logs the client's SPIFFE ID
+#     upstream and both need the TLS variant of the test bed:
+#       testbed/tls/gen-certs.sh
+#       docker compose -f testbed/docker-compose.yml -f testbed/docker-compose.tls.yml \
+#         up -d --wait cassandra1 cassandra2 cassandra3
+#     There every scenario's direct leg is mutual TLS to the node, and every
+#     scenario runs with the mode's transport sockets around its listeners and
+#     clusters (scripts/proxied/envoy.yaml.tmpl says what they check).
+#   TLS_DIR=testbed/tls/certs      certificates, from testbed/tls/gen-certs.sh (run here if
+#                                  something is missing; it must be what the nodes have)
+#   CLIENT_CERT=orders             client certificate of the workloads (TLS_DIR/clients/)
+#   CLIENT_CERT_2=billing          a second identity, used once per driver by tls
+#   TLS_FAULT_IP=172.30.42.60      where tls starts its broken Envoy (contact port, port layout)
+#   UPSTREAM_CONNECT=auto          when tcp_proxy connects to the node. auto: after the client's TLS
+#                                  handshake in "both" (tcp_proxy's upstream_connect_mode), so a client
+#                                  Envoy refuses never causes a connection to Cassandra; at accept
+#                                  otherwise. immediate: always at accept, Envoy's default.
+#   Envoy's server certificate has to cover every address a driver dials: PROXY_IP,
+#   PROXY_NODE_IPS and TLS_FAULT_IP. gen-certs.sh is called with these.
 #
 #   Either way the proxy is one container on the test bed network (cqltb), not a
 #   process on the host. A host process would reach Cassandra from the bridge
@@ -140,6 +177,14 @@ FAILOVER_DOWN_SECS="${FAILOVER_DOWN_SECS:-30}"
 FAILOVER_WARM_SECS="${FAILOVER_WARM_SECS:-15}"
 FAILOVER_RECOVER_SECS="${FAILOVER_RECOVER_SECS:-120}"
 FAILOVER_REPS="${FAILOVER_REPS:-1}"
+TLS_MODE="${TLS_MODE:-off}"
+TLS_DIR="${TLS_DIR:-$root/testbed/tls/certs}"
+TLS_STORE_PASS=cqltb-test          # of every .p12 testbed/tls/gen-certs.sh writes
+CLIENT_CERT="${CLIENT_CERT:-orders}"
+CLIENT_CERT_2="${CLIENT_CERT_2:-billing}"
+TLS_FAULT_IP="${TLS_FAULT_IP:-172.30.42.60}"
+UPSTREAM_CONNECT="${UPSTREAM_CONNECT:-auto}"
+TESTBED_TLS=0                      # set by preflight: the nodes serve CQL over TLS only
 
 # The test bed (testbed/docker-compose.yml) and the fixed client addresses the
 # capture scripts already use.
@@ -155,6 +200,8 @@ read -r -a PROXY_NODE_IP <<<"$PROXY_NODE_IPS"
 
 label="cqltb.proxied=$$"
 proxy_name="cqltb-px-$$-proxy"
+fault_name="cqltb-px-$$-fault"
+capture_name="cqltb-px-$$-capture"
 proxy_started=0
 RUN=""
 
@@ -169,6 +216,18 @@ has_driver() { [[ " $DRIVERS " == *" $1 "* ]]; }
 top_proto() { if [[ "$1" == node ]]; then echo 4; else echo 5; fi; }   # the Node driver has no v5
 
 usage() { sed -n '2,/^set -uo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2; }
+
+# Does a client have to use TLS to reach <host>? A node: when the test bed is the TLS variant.
+# Anything else is a proxy address: when the proxy terminates TLS.
+needs_tls() {
+  local ip
+  for ip in "${NODE_IPS[@]}"; do
+    if [[ "$1" == "$ip" ]]; then (( TESTBED_TLS )); return; fi
+  done
+  [[ "$TLS_MODE" == both ]]
+}
+# The URI SAN of a certificate: its SPIFFE ID.
+spiffe_id() { openssl x509 -in "$1" -noout -ext subjectAltName 2>/dev/null | grep -o 'URI:[^,]*' | head -1 | cut -d: -f2-; }
 
 # ---- cleanup --------------------------------------------------------------------------------------
 
@@ -232,7 +291,32 @@ preflight() {
   docker compose -f testbed/docker-compose.yml up -d --wait cassandra1 cassandra2 cassandra3"
   done
   [[ "$PROXY_LAYOUT" == address || "$PROXY_LAYOUT" == port ]] || die "PROXY_LAYOUT must be address or port"
+  [[ "$TLS_MODE" == off || "$TLS_MODE" == upstream || "$TLS_MODE" == both ]] || die "TLS_MODE must be off, upstream or both"
+  [[ "$UPSTREAM_CONNECT" == auto || "$UPSTREAM_CONNECT" == immediate ]] || die "UPSTREAM_CONNECT must be auto or immediate"
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "${NODE_CONTAINERS[0]}" 2>/dev/null | grep -q '^CQLTB_TLS=required$' && TESTBED_TLS=1
+  local tls_up="docker compose -f testbed/docker-compose.yml -f testbed/docker-compose.tls.yml up -d --wait cassandra1 cassandra2 cassandra3"
+  if [[ "$TLS_MODE" == off ]]; then
+    (( ! TESTBED_TLS )) || die "the test bed is the TLS variant, which a proxy without TLS cannot reach: set TLS_MODE=upstream or both, or go back to the plain test bed:
+  docker compose -f testbed/docker-compose.yml up -d --wait cassandra1 cassandra2 cassandra3"
+  else
+    (( TESTBED_TLS )) || die "TLS_MODE=$TLS_MODE needs the TLS variant of the test bed (its containers are recreated, data is kept):
+  testbed/tls/gen-certs.sh && $tls_up"
+    command -v openssl >/dev/null || die "missing prerequisite: openssl"
+    # A no-op when complete; re-issues Envoy's server certificate if it does not cover the addresses.
+    PROXY_SANS="$PROXY_IP ${PROXY_NODE_IPS} $TLS_FAULT_IP" "$root/testbed/tls/gen-certs.sh" || die "testbed/tls/gen-certs.sh failed"
+    [[ "$(readlink -f "$TLS_DIR")" == "$(readlink -f "$root/testbed/tls/certs")" || -s "$TLS_DIR/ca.crt" ]] || die "TLS_DIR=$TLS_DIR has no ca.crt"
+    for c in "$CLIENT_CERT" "$CLIENT_CERT_2" admin; do
+      [[ -s "$TLS_DIR/clients/$c.crt" && -s "$TLS_DIR/clients/$c.p12" ]] || die "no client certificate $TLS_DIR/clients/$c.{crt,key,p12}"
+    done
+    # The nodes read their keystores when they start: a CA generated after that is not theirs.
+    local served
+    served="$(echo | openssl s_client -connect "${NODE_IPS[0]}:$NODE_CQL_PORT" -CAfile "$TLS_DIR/ca.crt" \
+      -cert "$TLS_DIR/clients/admin.crt" -key "$TLS_DIR/clients/admin.key" 2>&1 | grep -m1 'Verify return code')"
+    [[ "$served" == *"0 (ok)"* ]] || die "${NODE_IPS[0]}:$NODE_CQL_PORT does not present a certificate of $TLS_DIR/ca.crt (${served:-no TLS handshake}).
+  If the certificates were regenerated after the test bed started, recreate its containers:  $tls_up --force-recreate"
+  fi
   local used ip wanted=("$PROXY_IP")
+  [[ "$TLS_MODE" != off && " ${scenarios[*]} " == *" tls "* ]] && wanted+=("$TLS_FAULT_IP")
   if [[ "$PROXY_LAYOUT" == address ]]; then
     (( ${#PROXY_NODE_IP[@]} == ${#NODE_IPS[@]} )) || die "PROXY_NODE_IPS needs ${#NODE_IPS[@]} addresses, one per node"
     wanted+=("${PROXY_NODE_IP[@]}")
@@ -256,7 +340,8 @@ preflight() {
       fi
       docker image inspect "$ENVOY_IMAGE" >/dev/null 2>&1 || die "image ENVOY_IMAGE=$ENVOY_IMAGE is not present (docker pull it, or set ENVOY_IMAGE)" ;;
     socat)
-      docker image inspect "$SOCAT_IMAGE" >/dev/null 2>&1 || die "image $SOCAT_IMAGE is not present: docker pull $SOCAT_IMAGE" ;;
+      [[ "$TLS_MODE" != off ]] ||
+        docker image inspect "$SOCAT_IMAGE" >/dev/null 2>&1 || die "image $SOCAT_IMAGE is not present: docker pull $SOCAT_IMAGE" ;;
     *) die "PROXY_KIND must be envoy or socat, not '$PROXY_KIND'" ;;
   esac
   # The harness talks to the nodes and to the proxy's admin port from this host.
@@ -273,8 +358,12 @@ $(echo "$out" | head -5)"
 
 # cqlsh in a container on the test bed network: cqlsh_run <host> <port> <user> <password> <statements>
 cqlsh_run() {
-  docker run --rm --label "$label" --network "$NETWORK" --ip "$CQLSH_IP" "$CASSANDRA_IMAGE" \
-    cqlsh "$1" "$2" -u "$3" -p "$4" --connect-timeout 20 --request-timeout 30 -e "$5" 2>&1 |
+  local tls=() mount=()
+  if needs_tls "$1"; then  # as clients/admin; cqlsh checks the chain, not the name
+    tls=(--ssl --cqlshrc /tls/cqlshrc); mount=(--security-opt label=disable -v "$TLS_DIR:/tls:ro")
+  fi
+  docker run --rm --label "$label" --network "$NETWORK" --ip "$CQLSH_IP" "${mount[@]}" "$CASSANDRA_IMAGE" \
+    cqlsh "${tls[@]}" "$1" "$2" -u "$3" -p "$4" --connect-timeout 20 --request-timeout 30 -e "$5" 2>&1 |
     grep -v -e 'Using a password on the command line' -e 'use the credentials file' || true
 }
 
@@ -330,15 +419,39 @@ build_workloads() {
 # workload_container <driver> <container name> <host> <port> <args...>: docker run arguments on stdout
 # are awkward to quote, so this runs it; extra docker options come from DOCKER_OPTS (an array).
 DOCKER_OPTS=()
+# TLS of the client: by default what the target needs (needs_tls), as CLIENT_CERT, trusting the
+# test CA, with the driver checking the server certificate against the address it dials. The
+# negative cases of the tls scenario change that:
+CASE_TLS=auto     # auto | off: plaintext whatever the target expects
+CASE_CERT=""      # client certificate (TLS_DIR/clients/<name>); "none": TLS without one; "": CLIENT_CERT
+CASE_CA=ca        # ca | other-ca: which CA the client trusts
+case_cert_used() {  # <host>: for cases.tsv
+  if [[ "$CASE_TLS" == off ]] || ! needs_tls "$1"; then echo "-"; else echo "${CASE_CERT:-$CLIENT_CERT}"; fi
+}
 workload_container() {
   local driver="$1" name="$2" host="$3" port="$4"; shift 4
   local common=(--name "$name" --label "$label" --network "$NETWORK" --ip "${DRIVER_IP[$driver]}" "${DOCKER_OPTS[@]}")
+  local tls=() cert
+  cert="$(case_cert_used "$host")"
+  if [[ "$cert" != "-" ]]; then
+    common+=(--security-opt label=disable -v "$TLS_DIR:/tls:ro")
+    if [[ "$driver" == java ]]; then
+      # allow-dns-reverse-lookup-san stays off (the workload's default, not the driver's): with it
+      # the driver verifies the name reverse DNS gives for the address, here a container name.
+      tls=(--tls-truststore /tls/truststore.p12 --tls-store-pass "$TLS_STORE_PASS")
+      [[ "$CASE_CA" == other-ca ]] && tls[1]=/tls/other-truststore.p12
+      [[ "$cert" == none ]] || tls+=(--tls-keystore "/tls/clients/$cert.p12")
+    else
+      tls=(--tls-ca "/tls/$CASE_CA.crt")
+      [[ "$cert" == none ]] || tls+=(--tls-cert "/tls/clients/$cert.crt" --tls-key "/tls/clients/$cert.key")
+    fi
+  fi
   if [[ "$driver" == gocql ]]; then
     # Go's flag package takes --flag as well as -flag; gocql takes host:port as a contact point.
     docker run "${common[@]}" --security-opt label=disable -v "$RUN/bin:/w:ro" --entrypoint /w/gocql-workload \
-      "$CASSANDRA_IMAGE" --hosts "$host:$port" "$@"
+      "$CASSANDRA_IMAGE" --hosts "$host:$port" "${tls[@]}" "$@"
   else
-    docker run "${common[@]}" "cqltb-workload-$driver" --hosts "$host" --port "$port" "$@"
+    docker run "${common[@]}" "cqltb-workload-$driver" --hosts "$host" --port "$port" "${tls[@]}" "$@"
   fi
 }
 
@@ -347,7 +460,7 @@ workload_container() {
 run_case() {
   local dir="$1" driver="$2" case="$3" mode="$4" host="$5" port="$6" roles="$7" proto="$8"; shift 8
   local log="$driver-$case.$mode.log" name="cqltb-px-$$-$driver" start rc=0
-  [[ -f "$dir/cases.tsv" ]] || printf 'driver\tcase\tmode\ttarget\troles\tproto\tstart_ms\tend_ms\trc\tlog\n' >"$dir/cases.tsv"
+  [[ -f "$dir/cases.tsv" ]] || printf 'driver\tcase\tmode\ttarget\troles\tproto\tstart_ms\tend_ms\trc\tlog\tcert\n' >"$dir/cases.tsv"
   start="$(now_ms)"
   DOCKER_OPTS=(--rm)
   ( workload_container "$driver" "$name" "$host" "$port" --proto "$proto" "$@" ) >"$dir/$log" 2>&1 &
@@ -361,8 +474,8 @@ run_case() {
     sleep 0.5; waited=$(( waited + 1 ))
   done
   wait "$pid" || rc=$?
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$driver" "$case" "$mode" "$host:$port" "$roles" "$proto" \
-    "$start" "$(now_ms)" "$rc" "$log" >>"$dir/cases.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$driver" "$case" "$mode" "$host:$port" "$roles" "$proto" \
+    "$start" "$(now_ms)" "$rc" "$log" "$(case_cert_used "$host")" >>"$dir/cases.tsv"
   printf '  %-7s %-14s %-8s exit %s\n' "$driver" "$case" "$mode" "$rc" >&2
 }
 
@@ -401,6 +514,99 @@ add_proxy_addresses() {
   done
 }
 
+# launch_envoy <container name> <address> <directory> <command to run once it is started, or ":"> <gen-envoy-config arguments...>
+# Writes <directory>/envoy.yaml and starts Envoy with it in a container at <address>; the access
+# log and Envoy's own log go to the same directory. Returns when the admin endpoint says LIVE.
+# Sets envoy_version.
+envoy_version=""
+launch_envoy() {
+  local name="$1" ip="$2" dir="$3" after="$4" i; shift 4
+  python3 "$lib/gen-envoy-config.py" "$@" --admin-port "$ADMIN_PORT" --access-log /run-dir/access.log \
+    --cql-filter "$CQL_FILTER" --tls-mode "$TLS_MODE" --tls-dir /tls --upstream-connect "$UPSTREAM_CONNECT" >"$dir/envoy.yaml" ||
+    { say "generating the Envoy config failed"; return 1; }
+  local bin=envoy mount=()
+  if [[ "$ENVOY_BIN" != image ]]; then
+    bin=/envoy-under-test
+    mount=(-v "$(readlink -f "$ENVOY_BIN"):$bin:ro")
+  fi
+  [[ "$TLS_MODE" != off ]] && mount+=(-v "$TLS_DIR:/tls:ro")
+  # As the invoking user, so the log files in the run directory are ours. label=disable: the
+  # bind mounts must stay readable under SELinux without relabelling the host's files.
+  local run=(--label "$label" --network "$NETWORK" --user "$(id -u):$(id -g)" --security-opt label=disable
+             -v "$dir:/run-dir" "${mount[@]}" --entrypoint "$bin" "$ENVOY_IMAGE")
+  if ! envoy_version="$(docker run --rm "${run[@]}" --version 2>&1)"; then
+    say "the Envoy binary does not run in $ENVOY_IMAGE:"; echo "$envoy_version" | head -5 >&2
+    say "wrong architecture, or the image's libc is older than the build container's: try another ENVOY_IMAGE"
+    return 1
+  fi
+  envoy_version="$(echo "$envoy_version" | grep -m1 version | sed 's/^ *//')"
+  if ! docker run --rm "${run[@]}" --mode validate -c /run-dir/envoy.yaml >"$dir/envoy-validate.log" 2>&1; then
+    say "Envoy rejects the generated config ($dir/envoy.yaml):"
+    grep -E 'critical|error' "$dir/envoy-validate.log" | cut -c1-600 | head -5 >&2
+    grep -q "could not find @type.*cql_proxy" "$dir/envoy-validate.log" &&
+      say "this binary has no cql_proxy filter: use the contrib build with the overlay, or CQL_FILTER=off"
+    return 1
+  fi
+  local args=(-c /run-dir/envoy.yaml --log-path /run-dir/envoy.log --disable-hot-restart --file-flush-interval-msec 500)
+  [[ -n "$ENVOY_CONCURRENCY" ]] && args+=(--concurrency "$ENVOY_CONCURRENCY")
+  # shellcheck disable=SC2206
+  [[ -n "$ENVOY_ARGS" ]] && args+=($ENVOY_ARGS)
+  docker run -d --name "$name" --ip "$ip" "${run[@]}" "${args[@]}" >/dev/null ||
+    { say "could not start the Envoy container $name"; return 1; }
+  "$after" || return 1
+  # Ready when the admin endpoint says so (listeners are bound before it answers LIVE).
+  for (( i = 0; i < 100; i++ )); do
+    [[ "$(curl -s -m 2 "http://$ip:$ADMIN_PORT/ready" 2>/dev/null)" == LIVE* ]] && return 0
+    [[ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null)" == true ]] || break
+    sleep 0.2
+  done
+  say "Envoy did not become ready at http://$ip:$ADMIN_PORT/ready; last log lines:"
+  { tail -n 15 "$dir/envoy.log" 2>/dev/null; docker logs --tail 15 "$name" 2>&1; } | cut -c1-400 >&2
+  return 1
+}
+
+# The deliberately broken Envoy of the tls scenario: start_fault_proxy <fault> <directory>.
+# One address, the contact port and a port per node; stopped with stop_fault_proxy.
+start_fault_proxy() {
+  local nodes="" listen="" i
+  for i in 1 2 3; do
+    nodes+="${nodes:+,}${NODE_IPS[i-1]}:$NODE_CQL_PORT"
+    listen+="${listen:+,}0.0.0.0:$(( NODE_PORT_BASE + i - 1 ))"
+  done
+  mkdir -p "$2"; : >"$2/access.log"
+  launch_envoy "$fault_name" "$TLS_FAULT_IP" "$2" : --nodes "$nodes" --node-listen "$listen" \
+    --contact-listen "0.0.0.0:$CONTACT_PORT" --tls-fault "$1" || return 1
+  wait_tcp "$TLS_FAULT_IP" "$CONTACT_PORT" 15 || { say "the broken proxy does not accept connections on $TLS_FAULT_IP:$CONTACT_PORT"; return 1; }
+}
+stop_fault_proxy() {  # <directory>
+  docker stop -t 5 "$fault_name" >/dev/null 2>&1 || true
+  docker logs "$fault_name" >"$1/proxy.stdout.log" 2>&1 || true
+  docker rm -f "$fault_name" >/dev/null 2>&1 || true
+}
+
+# A packet capture on the test bed bridge, into <file> (tcpdump in the testbed/capture image, host
+# network; the first bytes of each segment are enough to tell CQL from TLS).
+capture_started=0 capture_pid=""
+start_capture() {
+  local bridge i
+  capture_started=0
+  docker image inspect cqltb-capture >/dev/null 2>&1 || docker build -q -t cqltb-capture "$root/testbed/capture" >/dev/null 2>&1 ||
+    { say "no cqltb-capture image and it cannot be built: no packet capture"; return 0; }
+  bridge="$(docker network inspect "$NETWORK" -f '{{index .Options "com.docker.network.bridge.name"}}')"
+  docker run --rm --name "$capture_name" --label "$label" --network host --cap-add NET_RAW --cap-add NET_ADMIN \
+    cqltb-capture -i "${bridge:-cqltb0}" -U -s 160 -w - 'tcp' >"$1" 2>"$1.err" &
+  capture_pid=$!
+  for (( i = 0; i < 50; i++ )); do grep -q "listening on" "$1.err" 2>/dev/null && { capture_started=1; return 0; }; sleep 0.2; done
+  say "tcpdump did not start ($(head -1 "$1.err")): no packet capture"
+}
+stop_capture() {
+  (( capture_started )) || return 0
+  sleep 1   # let the last packets land
+  docker stop -t 2 "$capture_name" >/dev/null 2>&1 || true
+  wait "$capture_pid" 2>/dev/null || true
+  capture_started=0
+}
+
 start_proxy() {
   local nodes="" listen="" advertise="$PROXY_IP:$CONTACT_PORT" i version=""
   for i in 1 2 3; do
@@ -427,8 +633,7 @@ start_proxy() {
     add_proxy_addresses || return 1
     version="$(docker run --rm --entrypoint socat "$SOCAT_IMAGE" -V 2>/dev/null | sed -n 2p)"
   else
-    local gen=(--nodes "$nodes" --node-listen "$listen" --admin-port "$ADMIN_PORT"
-               --access-log /run-dir/access.log --cql-filter "$CQL_FILTER" --topology-mode "$TOPOLOGY_MODE")
+    local gen=(--nodes "$nodes" --node-listen "$listen" --topology-mode "$TOPOLOGY_MODE")
     if [[ "$PROXY_LAYOUT" == address ]]; then
       gen+=(--contact-listen "$PROXY_IP:$CONTACT_PORT" --freebind)
     else
@@ -439,50 +644,10 @@ start_proxy() {
       gen+=(--advertise "$advertise" --host-ids "$ids")
       [[ -n "$TOPOLOGY_TEMPLATE" ]] && gen+=(--topology-template "$TOPOLOGY_TEMPLATE")
     fi
-    python3 "$lib/gen-envoy-config.py" "${gen[@]}" >"$RUN/envoy.yaml" || { say "generating the Envoy config failed"; return 1; }
     : >"$RUN/access.log"
-    local bin=envoy mount=()
-    if [[ "$ENVOY_BIN" != image ]]; then
-      bin=/envoy-under-test
-      mount=(-v "$(readlink -f "$ENVOY_BIN"):$bin:ro")
-    fi
-    # As the invoking user, so the log files in the run directory are ours. label=disable: the
-    # bind mounts must stay readable under SELinux without relabelling the host's files.
-    local run=(--label "$label" --network "$NETWORK" --user "$(id -u):$(id -g)" --security-opt label=disable
-               -v "$RUN:/run-dir" "${mount[@]}" --entrypoint "$bin" "$ENVOY_IMAGE")
-    if ! version="$(docker run --rm "${run[@]}" --version 2>&1)"; then
-      say "the Envoy binary does not run in $ENVOY_IMAGE:"; echo "$version" | head -5 >&2
-      say "wrong architecture, or the image's libc is older than the build container's: try another ENVOY_IMAGE"
-      return 1
-    fi
-    version="$(echo "$version" | grep -m1 version | sed 's/^ *//')"
-    if ! docker run --rm "${run[@]}" --mode validate -c /run-dir/envoy.yaml >"$RUN/envoy-validate.log" 2>&1; then
-      say "Envoy rejects the generated config ($RUN/envoy.yaml):"
-      grep -E 'critical|error' "$RUN/envoy-validate.log" | cut -c1-600 | head -5 >&2
-      grep -q "could not find @type.*cql_proxy" "$RUN/envoy-validate.log" &&
-        say "this binary has no cql_proxy filter: use the contrib build with the overlay, or CQL_FILTER=off"
-      return 1
-    fi
-    local args=(-c /run-dir/envoy.yaml --log-path /run-dir/envoy.log --disable-hot-restart --file-flush-interval-msec 500)
-    [[ -n "$ENVOY_CONCURRENCY" ]] && args+=(--concurrency "$ENVOY_CONCURRENCY")
-    # shellcheck disable=SC2206
-    [[ -n "$ENVOY_ARGS" ]] && args+=($ENVOY_ARGS)
-    docker run -d --name "$proxy_name" --ip "$PROXY_IP" "${run[@]}" "${args[@]}" >/dev/null ||
-      { say "could not start the Envoy container"; return 1; }
     proxy_started=1
-    add_proxy_addresses || return 1
-    # Ready when the admin endpoint says so (listeners are bound before it answers LIVE).
-    local ok=0
-    for (( i = 0; i < 100; i++ )); do
-      [[ "$(curl -s -m 2 "http://$PROXY_IP:$ADMIN_PORT/ready" 2>/dev/null)" == LIVE* ]] && { ok=1; break; }
-      [[ "$(docker inspect -f '{{.State.Running}}' "$proxy_name" 2>/dev/null)" == true ]] || break
-      sleep 0.2
-    done
-    if (( ! ok )); then
-      say "Envoy did not become ready at http://$PROXY_IP:$ADMIN_PORT/ready; last log lines:"
-      { tail -n 15 "$RUN/envoy.log" 2>/dev/null; docker logs --tail 15 "$proxy_name" 2>&1; } | cut -c1-400 >&2
-      return 1
-    fi
+    launch_envoy "$proxy_name" "$PROXY_IP" "$RUN" add_proxy_addresses "${gen[@]}" || return 1
+    version="$envoy_version"
   fi
   wait_tcp "$PROXY_IP" "$CONTACT_PORT" 15 || { say "the proxy does not accept connections on $PROXY_IP:$CONTACT_PORT"; return 1; }
   for i in 1 2 3; do
@@ -568,9 +733,11 @@ scenario_stats() {
   ensure_probe_table
   scrape_stats "$dir/stats-0.json"
   # 1. The scripted conversation on every listener (from this host; any client address will do).
-  python3 "$lib/cqlprobe.py" --host "$PROXY_IP" --port "$CONTACT_PORT" --tag "s$$-contact" >"$dir/probe-contact.json" || true
+  local ptls=()
+  needs_tls "$PROXY_IP" && ptls=(--tls-ca "$TLS_DIR/ca.crt" --tls-cert "$TLS_DIR/clients/$CLIENT_CERT.crt" --tls-key "$TLS_DIR/clients/$CLIENT_CERT.key")
+  python3 "$lib/cqlprobe.py" --host "$PROXY_IP" --port "$CONTACT_PORT" --tag "s$$-contact" "${ptls[@]}" >"$dir/probe-contact.json" || true
   for i in 1 2 3; do
-    python3 "$lib/cqlprobe.py" --host "$(node_ep_host "$i")" --port "$(node_ep_port "$i")" --tag "s$$-node$i" >"$dir/probe-node$i.json" || true
+    python3 "$lib/cqlprobe.py" --host "$(node_ep_host "$i")" --port "$(node_ep_port "$i")" --tag "s$$-node$i" "${ptls[@]}" >"$dir/probe-node$i.json" || true
   done
   sleep 1
   scrape_stats "$dir/stats-1.json"
@@ -604,15 +771,21 @@ scenario_mirrored() {
 stress() {
   local log="$1" hdr="$2" op="$3" host="$4" port="$5" node=(-node "$host")
   [[ "$6" == yes ]] && node=(-node whitelist "$host")
+  local tls=() mount=()
+  if needs_tls "$host"; then
+    mount=(-v "$TLS_DIR:/tls:ro")
+    tls=(-transport "truststore=/tls/truststore.p12" "truststore-password=$TLS_STORE_PASS"
+         "keystore=/tls/clients/admin.p12" "keystore-password=$TLS_STORE_PASS")
+  fi
   # The same workload as scripts/bench.sh, plus the HDR log (the summary rounds to 0.1 ms, half
   # of the p50 budget). HOME: cassandra-stress writes there and the image's is not ours.
   docker run --rm --name "cqltb-px-$$-stress" --label "$label" --network "$NETWORK" --ip "$STRESS_IP" \
-    --user "$(id -u):$(id -g)" --security-opt label=disable -v "$RUN/bench:/out" \
+    --user "$(id -u):$(id -g)" --security-opt label=disable -v "$RUN/bench:/out" "${mount[@]}" \
     -e MAX_HEAP_SIZE=512M -e HEAP_NEWSIZE=128M -e HOME=/tmp "$CASSANDRA_IMAGE" \
     /opt/cassandra/tools/bin/cassandra-stress "$op" n="$BENCH_OPS" cl=LOCAL_QUORUM \
       -rate threads="$BENCH_THREADS" "${node[@]}" -port native="$port" \
       -mode native cql3 user=cassandra password=cassandra \
-      -schema "replication(strategy=NetworkTopologyStrategy,dc1=3)" \
+      -schema "replication(strategy=NetworkTopologyStrategy,dc1=3)" "${tls[@]}" \
       -log hdrfile="/out/$hdr" >"$log" 2>&1
 }
 
@@ -655,6 +828,7 @@ scenario_bench() {
   # In the style of bench/results/, never over an existing file (the baseline stays).
   local base="$root/bench/results/$(date +%Y-%m-%d)-proxied-$PROXY_KIND"
   if [[ "$PROXY_KIND" == envoy && "$CQL_FILTER" == off ]]; then base+="-nofilter"; fi
+  [[ "$TLS_MODE" == off ]] || base+="-tls-$TLS_MODE"
   out="$base.txt"; n=2
   while [[ -e "$out" ]]; do out="$base-$n.txt"; n=$(( n + 1 )); done
   python3 "$report" bench --run "$RUN" --results-file "$out"
@@ -715,14 +889,76 @@ scenario_failover() {
   python3 "$report" failover --run "$RUN"
 }
 
+scenario_tls() {
+  local dir="$RUN/tls" since driver proto fault d roles="$RW_ROLE,$RO_ROLE"
+  mkdir -p "$dir"; since="$(date +%s)"
+  ensure_probe_table
+  python3 "$report" init --run "$RUN" "tls_fault_ip=$TLS_FAULT_IP" \
+    "client_spiffe@json={\"$CLIENT_CERT\":\"$(spiffe_id "$TLS_DIR/clients/$CLIENT_CERT.crt")\",\"$CLIENT_CERT_2\":\"$(spiffe_id "$TLS_DIR/clients/$CLIENT_CERT_2.crt")\"}" \
+    "node_spiffe@json=[\"$(spiffe_id "$TLS_DIR/nodes/cassandra1.crt")\",\"$(spiffe_id "$TLS_DIR/nodes/cassandra2.crt")\",\"$(spiffe_id "$TLS_DIR/nodes/cassandra3.crt")\"]"
+
+  # 1. Every driver's full workload, direct (mutual TLS to the nodes) and through the contact
+  #    address, under a packet capture. In "both", also a login with a second certificate.
+  start_capture "$dir/capture.pcap"
+  for driver in $DRIVERS; do
+    proto="$(top_proto "$driver")"
+    run_case "$dir" "$driver" full direct  "${NODE_IPS[0]}" "$NODE_CQL_PORT" "$roles" "$proto" --scenario full
+    run_case "$dir" "$driver" full proxied "$PROXY_IP" "$CONTACT_PORT"      "$roles" "$proto" --scenario full
+    if [[ "$TLS_MODE" == both ]]; then
+      CASE_CERT="$CLIENT_CERT_2" run_case "$dir" "$driver" second-identity proxied "$PROXY_IP" "$CONTACT_PORT" "$RW_ROLE" "$proto" --scenario handshake
+    fi
+  done
+  stop_capture
+  sleep 3   # access log lines are written when a connection closes and flushed every 500 ms
+  cp "$RUN/access.log" "$dir/access.log"
+  scrape_stats "$dir/stats-0.json"
+
+  # 2. What Envoy must refuse from clients ("both" only; in "upstream" its listeners are plaintext
+  #    by design). Each is one login attempt per driver.
+  if [[ "$TLS_MODE" == both ]]; then
+    for driver in $DRIVERS; do
+      proto="$(top_proto "$driver")"
+      CASE_CERT=none     run_case "$dir" "$driver" client-no-cert        refused "$PROXY_IP" "$CONTACT_PORT" "$RW_ROLE" "$proto" --scenario handshake
+      CASE_CERT=intruder run_case "$dir" "$driver" client-untrusted-cert refused "$PROXY_IP" "$CONTACT_PORT" "$RW_ROLE" "$proto" --scenario handshake
+      CASE_TLS=off       run_case "$dir" "$driver" client-plaintext      refused "$PROXY_IP" "$CONTACT_PORT" "$RW_ROLE" "$proto" --scenario handshake
+      # The other direction: a client that does not trust the CA of Envoy's certificate.
+      CASE_CA=other-ca   run_case "$dir" "$driver" client-distrusts-proxy refused "$PROXY_IP" "$CONTACT_PORT" "$RW_ROLE" "$proto" --scenario handshake
+    done
+    sleep 3
+    cp "$RUN/access.log" "$dir/access-refusals.log"
+    scrape_stats "$dir/stats-1.json"
+  fi
+
+  # 3. What Cassandra must refuse from Envoy, and what Envoy must refuse from a node: a second
+  #    Envoy whose upstream side is broken in one way at a time.
+  for fault in no-client-cert untrusted-client-cert wrong-node-san; do
+    d="$dir/fault-$fault"
+    start_fault_proxy "$fault" "$d"
+    for driver in $DRIVERS; do
+      run_case "$dir" "$driver" "envoy-$fault" refused "$TLS_FAULT_IP" "$CONTACT_PORT" "$RW_ROLE" "$(top_proto "$driver")" --scenario handshake
+    done
+    sleep 2
+    curl -sf -m 10 "http://$TLS_FAULT_IP:$ADMIN_PORT/stats?format=json" -o "$d/stats.json" || true
+    stop_fault_proxy "$d"
+  done
+  # What the nodes logged about the handshakes they refused.
+  for d in 1 2 3; do
+    docker logs --since "$since" "${NODE_CONTAINERS[d-1]}" 2>&1 | grep -E -i 'ssl|tls|certificate|handshake' | grep -v FileAuditLogger | cut -c1-400 | tail -n 200 >"$dir/node$d-tls.log" || true
+  done
+  collect_audit "$since" "$dir"
+  proxy_alive
+  python3 "$report" tls --run "$RUN"
+}
+
 # ---- main -----------------------------------------------------------------------------------------
 
 (( $# )) || usage
 scenarios=()
 for s in "$@"; do
   case "$s" in
-    all) scenarios+=(passthrough audit stats mirrored bench failover) ;;
-    passthrough|audit|stats|mirrored|bench|failover) scenarios+=("$s") ;;
+    all) scenarios+=(passthrough audit stats mirrored bench failover)
+         [[ "$TLS_MODE" != off ]] && scenarios+=(tls) ;;
+    passthrough|audit|stats|mirrored|bench|failover|tls) scenarios+=("$s") ;;
     -h|--help|help) usage ;;
     *) say "unknown scenario '$s'"; usage ;;
   esac
@@ -740,7 +976,7 @@ trap 'exit 130' INT TERM
 expect_all_proxied=0; [[ "$TOPOLOGY_MODE" != passthrough ]] && expect_all_proxied=1
 python3 "$report" init --run "$RUN" \
   "proxy_kind=$PROXY_KIND" "proxy_ip=$PROXY_IP" "contact_port=$CONTACT_PORT" "admin_port=$ADMIN_PORT" \
-  "proxy_layout=$PROXY_LAYOUT" "contact_endpoint=$PROXY_IP:$CONTACT_PORT" \
+  "proxy_layout=$PROXY_LAYOUT" "contact_endpoint=$PROXY_IP:$CONTACT_PORT" "tls_mode=$TLS_MODE" "testbed_tls=$TESTBED_TLS" "upstream_connect=$UPSTREAM_CONNECT" \
   "node_endpoints@json=[\"$(node_ep 1)\",\"$(node_ep 2)\",\"$(node_ep 3)\"]" \
   "nodes@json=[\"${NODE_IPS[0]}\",\"${NODE_IPS[1]}\",\"${NODE_IPS[2]}\"]" \
   "driver_ips@json={\"gocql\":\"${DRIVER_IP[gocql]}\",\"python\":\"${DRIVER_IP[python]}\",\"java\":\"${DRIVER_IP[java]}\",\"node\":\"${DRIVER_IP[node]}\"}" \
@@ -752,6 +988,17 @@ python3 "$report" init --run "$RUN" \
   "host=$(uname -srm), $(nproc) cpus, $(free -g | awk '/Mem:/{print $2}')G RAM, page size $(getconf PAGESIZE)" ||
   die "cannot write $RUN/run.json"
 say "results in $RUN"
+
+if [[ "$PROXY_KIND" == socat && "$TLS_MODE" != off ]]; then
+  # Nothing to start: say so for every scenario and leave a normal summary.
+  for s in "${scenarios[@]}"; do
+    python3 "$report" skip --run "$RUN" --scenario "$s" \
+      --reason "the socat stand-in neither originates nor terminates TLS (TLS_MODE=$TLS_MODE); needs PROXY_KIND=envoy"
+  done
+  python3 "$report" init --run "$RUN" "finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  python3 "$report" summary --run "$RUN"
+  exit $?
+fi
 
 build_workloads || exit 2
 start_proxy || exit 2
@@ -765,6 +1012,8 @@ for s in "${scenarios[@]}"; do
       [[ "$PROXY_KIND" == envoy && "$CQL_FILTER" != on ]] && skip="CQL_FILTER=off: no cql_proxy filter in the listeners" ;;
     mirrored)
       [[ "$PROXY_KIND" == envoy ]] || skip="the $PROXY_KIND stand-in has no access log and rewrites nothing; needs PROXY_KIND=envoy" ;;
+    tls)
+      [[ "$TLS_MODE" != off ]] || skip="TLS_MODE=off: nothing to check (set TLS_MODE=upstream or both, on the TLS test bed)" ;;
   esac
   if [[ -n "$skip" ]]; then
     python3 "$report" skip --run "$RUN" --scenario "$s" --reason "$skip"

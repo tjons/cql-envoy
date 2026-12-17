@@ -11,6 +11,8 @@
 package main
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -37,7 +39,52 @@ var (
 	duration = flag.Int("duration", 600, "failover scenario: seconds to run")
 	interval = flag.Int("interval-ms", 20, "failover scenario: pause between requests")
 	verbose  = flag.Bool("v", false, "print query traces")
+
+	// TLS: off unless -tls-ca is given. gocql verifies the certificate chain
+	// always, and with -tls-verify-host also the name: -tls-server-name if set,
+	// otherwise the address it dialed (contact point or a discovered peer), so
+	// the certificate needs an IP SAN for every such address.
+	tlsCA         = flag.String("tls-ca", "", "PEM file with the CA(s) that issued the server certificates; enables TLS")
+	tlsCert       = flag.String("tls-cert", "", "PEM client certificate (mutual TLS)")
+	tlsKey        = flag.String("tls-key", "", "PEM private key of -tls-cert")
+	tlsServerName = flag.String("tls-server-name", "", "name to verify in every server certificate, also sent as SNI (default: the address dialed)")
+	tlsVerifyHost = flag.Bool("tls-verify-host", true, "check the server certificate against the address or -tls-server-name")
 )
+
+func tlsOptions() *gocql.SslOptions {
+	if *tlsCA == "" {
+		return nil
+	}
+	pem, err := os.ReadFile(*tlsCA)
+	if err != nil {
+		log.Fatalf("FAIL  tls: %v", err)
+	}
+	cfg := &tls.Config{RootCAs: x509.NewCertPool(), ServerName: *tlsServerName}
+	if !cfg.RootCAs.AppendCertsFromPEM(pem) {
+		log.Fatalf("FAIL  tls: no certificate in %s", *tlsCA)
+	}
+	if *tlsCert != "" {
+		pair, err := tls.LoadX509KeyPair(*tlsCert, *tlsKey)
+		if err != nil {
+			log.Fatalf("FAIL  tls: %v", err)
+		}
+		cfg.Certificates = []tls.Certificate{pair}
+	}
+	// With EnableHostVerification false gocql sets InsecureSkipVerify, which
+	// would skip the chain too; keep the chain check and drop only the name.
+	if !*tlsVerifyHost {
+		cfg.InsecureSkipVerify = true
+		cfg.VerifyConnection = func(cs tls.ConnectionState) error {
+			opts := x509.VerifyOptions{Roots: cfg.RootCAs, Intermediates: x509.NewCertPool()}
+			for _, c := range cs.PeerCertificates[1:] {
+				opts.Intermediates.AddCert(c)
+			}
+			_, err := cs.PeerCertificates[0].Verify(opts)
+			return err
+		}
+	}
+	return &gocql.SslOptions{Config: cfg, EnableHostVerification: *tlsVerifyHost}
+}
 
 // Fixed IDs keep fixtures as reproducible as the protocol allows.
 var (
@@ -64,6 +111,7 @@ func newCluster(u, p string) *gocql.ClusterConfig {
 	c.Consistency = gocql.LocalQuorum
 	c.PoolConfig.HostSelectionPolicy = gocql.TokenAwareHostPolicy(gocql.RoundRobinHostPolicy())
 	c.Authenticator = gocql.PasswordAuthenticator{Username: u, Password: p}
+	c.SslOpts = tlsOptions()
 	switch *compress {
 	case "none":
 	case "snappy":

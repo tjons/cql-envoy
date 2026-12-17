@@ -9,6 +9,7 @@ each reads <run>/<scenario>/ and writes result.json and result.txt there.
   report.py bench       --run DIR [--results-file F]
   report.py mirrored    --run DIR
   report.py failover    --run DIR
+  report.py tls         --run DIR
   report.py skip        --run DIR --scenario S --reason TEXT
   report.py summary     --run DIR                 merge into summary.json / summary.txt
 
@@ -23,6 +24,7 @@ import glob
 import json
 import os
 import re
+import socket
 import statistics
 import struct
 import sys
@@ -685,7 +687,8 @@ def cmd_bench(a):
             "socat": "socat stand-in: a check of the harness, NOT a measurement of the proxy"}[cfg["proxy_kind"]]
     lines = [f"cassandra-stress direct against proxied, {cfg.get('bench_reps')} repetitions interleaved, "
              f"{cfg.get('bench_ops')} ops, {cfg.get('bench_threads')} threads, scope {cfg.get('bench_scope')}.",
-             f"Proxy: {what}.",
+             f"Proxy: {what}." + ("" if cfg.get("tls_mode", "off") == "off" else
+                                  f" TLS_MODE={cfg['tls_mode']}: the direct runs are mutual TLS to the node."),
              f"Budget (PLAN 6.1): added p50 <= {budget['p50']} ms, added p99 <= {budget['p99']} ms.", ""]
     for op, s in summary.items():
         lines.append(f"  {op}: {s['reps']} pairs")
@@ -710,7 +713,7 @@ def cmd_bench(a):
                     f"proxied={cfg.get('bench_proxied_target')} image={cfg.get('cassandra_image')} "
                     f"ops={cfg.get('bench_ops')} threads={cfg.get('bench_threads')} reps={cfg.get('bench_reps')} "
                     f"scope={cfg.get('bench_scope')}\n")
-            f.write(f"# proxy: {what}; {cfg.get('proxy_version', '')}\n")
+            f.write(f"# proxy: {what}; tls {cfg.get('tls_mode', 'off')}; {cfg.get('proxy_version', '')}\n")
             f.write(f"# host: {cfg.get('host', '')}\n# run: {os.path.basename(os.path.abspath(run))}\n")
             f.write("## summary\n" + text + "\n")
             for r in rows:
@@ -946,6 +949,331 @@ def cmd_failover(a):
                                  comparison=comparisons, outside_tolerance=differs, problems=problems), text)
 
 
+# ---- tls ------------------------------------------------------------------------------------------
+
+def pcap_connections(path):
+    """TCP connections whose SYN is in the capture: [(src, sport, dst, dport, first payload bytes
+    of the initiator or None)]. Classic pcap, Ethernet or Linux cooked link types."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return None
+    if len(data) < 24:
+        return None
+    magic = data[:4]
+    if magic in (b"\xd4\xc3\xb2\xa1", b"\x4d\x3c\xb2\xa1"):
+        e = "<"
+    elif magic in (b"\xa1\xb2\xc3\xd4", b"\xa1\xb2\x3c\x4d"):
+        e = ">"
+    else:
+        return None
+    linktype = struct.unpack(e + "I", data[20:24])[0]
+    conns, current, pos = [], {}, 24
+    while pos + 16 <= len(data):
+        incl = struct.unpack(e + "I", data[pos + 8:pos + 12])[0]
+        pkt = data[pos + 16:pos + 16 + incl]
+        pos += 16 + incl
+        if linktype == 1:
+            ethertype, ip = pkt[12:14], pkt[14:]
+        elif linktype == 113:
+            ethertype, ip = pkt[14:16], pkt[16:]
+        elif linktype == 276:
+            ethertype, ip = pkt[0:2], pkt[20:]
+        else:
+            return None
+        if ethertype != b"\x08\x00" or len(ip) < 20 or ip[0] >> 4 != 4 or ip[9] != 6:
+            continue
+        ihl, total = (ip[0] & 15) * 4, struct.unpack(">H", ip[2:4])[0]
+        tcp = ip[ihl:]
+        if len(tcp) < 20:
+            continue
+        sport, dport = struct.unpack(">HH", tcp[:4])
+        doff, flags = (tcp[12] >> 4) * 4, tcp[13]
+        key = (socket.inet_ntoa(ip[12:16]), sport, socket.inet_ntoa(ip[16:20]), dport)
+        if flags & 0x02 and not flags & 0x10:      # SYN: a new connection
+            if key not in current or current[key][4] is not None:
+                current[key] = list(key) + [None]
+                conns.append(current[key])
+        elif key in current and current[key][4] is None and total - ihl - doff > 0:
+            current[key][4] = bytes(tcp[doff:doff + 16])
+    return [tuple(c) for c in conns]
+
+
+def first_bytes_kind(b):
+    """What the first bytes a client sent are: a TLS ClientHello, a CQL request, or neither."""
+    if b is None:
+        return "no data"
+    if len(b) >= 3 and b[0] == 0x16 and b[1] == 0x03:
+        return "tls"
+    # CQL request header: version (3..6, or the DSE probes 0x41/0x42), flags, stream, opcode
+    # OPTIONS (5) or STARTUP (1).
+    if len(b) >= 9 and b[0] in (3, 4, 5, 6, 0x41, 0x42) and b[4] in (1, 5):
+        return "cql"
+    return "other"
+
+
+def cmd_tls(a):
+    run, cfg = a.run, load_run(a.run)
+    d = os.path.join(run, "tls")
+    mode, both = cfg.get("tls_mode"), cfg.get("tls_mode") == "both"
+    cases, audit = load_cases(d), load_audit(d)
+    proxy_ip, fault_ip = cfg["proxy_ip"], cfg.get("tls_fault_ip", "")
+    proxy_addrs = {proxy_ip} | {ep.rsplit(":", 1)[0] for ep in cfg["node_endpoints"]}
+    nodes, rw, ro = cfg["nodes"], cfg["rw_role"], cfg["ro_role"]
+    spiffe, node_spiffe = cfg.get("client_spiffe", {}), cfg.get("node_spiffe", [])
+    ck = Checks()
+
+    def load_access(path):
+        out = []
+        for line in read_text(path).splitlines():
+            try:
+                e = json.loads(line)
+            except ValueError:
+                continue
+            e["start_ms"] = iso_ms(str(e.get("start", "")))
+            out.append(e)
+        return out
+
+    def conns_of(access, c):
+        ip = cfg["driver_ips"].get(c["driver"], "")
+        return [e for e in access if e.get("client") == ip and c["start_ms"] - 100 <= e["start_ms"] <= c["end_ms"] + 100]
+
+    def driver_error(c):
+        """The line in which the workload reports its failure."""
+        lines = [ln.strip() for ln in c["text"].splitlines() if ln.strip().startswith("FAIL")]
+        return " ".join(lines[0].split())[:400] if lines else ""
+
+    access = load_access(os.path.join(d, "access.log"))
+    access_refusals = load_access(os.path.join(d, "access-refusals.log"))
+    late_connect = both and cfg.get("upstream_connect", "auto") == "auto"
+    by = {}
+    for c in cases:
+        by[(c["driver"], c["case"], c["mode"])] = c
+    drivers = [x for x in cfg["drivers"].split() if (x, "full", "direct") in by or (x, "full", "proxied") in by]
+
+    # 1. The workloads, direct and through the proxy.
+    positive = []
+    for driver in drivers:
+        direct, proxied = by.get((driver, "full", "direct")), by.get((driver, "full", "proxied"))
+        row = dict(driver=driver)
+        positive.append(row)
+        if not ck.add(f"{driver}: both runs exist", direct and proxied):
+            continue
+        client_ip = cfg["driver_ips"].get(driver, "")
+        ck.add(f"{driver}: workload passes direct over mutual TLS", direct["rc"] == 0, f"exit {direct['rc']}, see {direct['log']}")
+        ck.add(f"{driver}: workload passes through the proxy", proxied["rc"] == 0, f"exit {proxied['rc']}, see {proxied['log']}")
+        d_steps, d_hosts = parse_steps(direct["text"])
+        p_steps, p_hosts = parse_steps(proxied["text"], [n for _, n, _ in d_steps])
+        ck.add(f"{driver}: the same steps succeed and fail direct and proxied",
+               d_steps and [(x, n) for x, n, _ in d_steps] == [(x, n) for x, n, _ in p_steps],
+               f"{len(d_steps)} steps direct, {len(p_steps)} proxied")
+        # Audit: the roles the client used, with the proxy as source (R5).
+        ev = [e for e in in_window(audit, proxied["start_ms"], proxied["end_ms"]) if e["source"] in (proxy_ip, client_ip)]
+        via, around = [e for e in ev if e["source"] == proxy_ip], [e for e in ev if e["source"] != proxy_ip]
+        roles = set(proxied["roles"].split(","))
+        users = {e.get("user") for e in ev}
+        ck.add(f"{driver}: every audit event of the proxied run carries a role the client used", ev and users <= roles,
+               f"users {sorted(map(str, users))}, client roles {sorted(roles)}")
+        for role in sorted(roles):
+            n = len([e for e in via if e.get("type") == "LOGIN_SUCCESS" and e.get("user") == role])
+            ck.add(f"{driver}: {role} logged in through the proxy as itself (audit source {proxy_ip})", n >= 1,
+                   f"{n} LOGIN_SUCCESS events for {role} from {proxy_ip}")
+        denied = [e for e in via + around if e.get("type") == "UNAUTHORIZED_ATTEMPT"]
+        ck.add(f"{driver}: Cassandra still refuses the write of {ro}",
+               len(denied) >= 1 and {e.get("user") for e in denied} == {ro}, f"{len(denied)} UNAUTHORIZED_ATTEMPT events")
+        dev = [e for e in in_window(audit, direct["start_ms"], direct["end_ms"]) if e["source"] == client_ip]
+        ck.add(f"{driver}: the direct run is audited with the client's own address", bool(dev) and
+               {e.get("user") for e in dev} <= roles, f"{len(dev)} events from {client_ip}")
+        # Access log: the client's identity, and the node's.
+        conns = conns_of(access, proxied)
+        ids = count_by(conns, lambda e: str(e.get("peer_uri_san")))
+        want = spiffe.get(proxied.get("cert", ""), None)
+        if both:
+            ck.add(f"{driver}: the access log shows the client certificate's SPIFFE ID on every connection",
+                   conns and set(ids) == {want}, f"{ids}, want {want}")
+        else:
+            ck.add(f"{driver}: the access log shows plaintext client connections (no peer certificate)",
+                   conns and all(not e.get("peer_uri_san") and not e.get("tls_version") for e in conns), f"{ids}")
+        up_bad = [e for e in conns if not e.get("upstream_tls_version") or
+                  (e.get("upstream") or "").rsplit(":", 1)[0] not in nodes or
+                  e.get("upstream_peer_uri_san") != node_spiffe[nodes.index((e.get("upstream") or "").rsplit(":", 1)[0])]]
+        ck.add(f"{driver}: every upstream connection is TLS to the node whose certificate it presented",
+               conns and not up_bad, f"{len(conns)} connections, {len(up_bad)} without the expected node identity; "
+               f"{count_by(conns, lambda e: str(e.get('upstream_tls_version')))}")
+        row.update(direct_rc=direct["rc"], proxied_rc=proxied["rc"], steps=len(d_steps), direct_hosts=d_hosts,
+                   proxied_hosts=p_hosts, client_cert=proxied.get("cert"), proxy_connections=len(conns),
+                   peer_uri_san=ids, upstream_nodes=count_by(conns, "upstream"),
+                   upstream_peer_uri_san=count_by(conns, lambda e: str(e.get("upstream_peer_uri_san"))),
+                   audit_via_proxy=len(via), audit_users_via_proxy=count_by(via, "user"),
+                   audit_around_proxy=len(around), logins_around_proxy=len([e for e in around if e.get("type") == "LOGIN_SUCCESS"]))
+        second = by.get((driver, "second-identity", "proxied"))
+        if both and ck.add(f"{driver}: a run with the second certificate exists", second):
+            sc = conns_of(access, second)
+            sids = count_by(sc, lambda e: str(e.get("peer_uri_san")))
+            ck.add(f"{driver}: login with certificate {second.get('cert')} passes", second["rc"] == 0, f"exit {second['rc']}")
+            ck.add(f"{driver}: the access log shows {spiffe.get(second.get('cert'))} for it",
+                   sc and set(sids) == {spiffe.get(second.get("cert"))}, f"{sids}")
+            row["second_identity"] = dict(cert=second.get("cert"), rc=second["rc"], peer_uri_san=sids)
+    if not drivers:
+        ck.add("driver workloads were run", False, "cases.tsv has no full runs")
+
+    # 2. The packet capture: which legs are TLS.
+    pcap = pcap_connections(os.path.join(d, "capture.pcap"))
+    legs = {"client_to_proxy": {}, "proxy_to_node": {}, "client_to_node": {}}
+    driver_ips = set(cfg["driver_ips"].values())
+    if pcap is None:
+        ck.add("packet capture", False, "no usable capture.pcap (tcpdump container did not start?)", warn=True)
+    else:
+        for src, _sport, dst, _dport, first in pcap:
+            if src in driver_ips and dst in proxy_addrs:
+                leg = "client_to_proxy"
+            elif src in proxy_addrs and dst in nodes:
+                leg = "proxy_to_node"
+            elif src in driver_ips and dst in nodes:
+                leg = "client_to_node"
+            else:
+                continue
+            kind = first_bytes_kind(first)
+            legs[leg][kind] = legs[leg].get(kind, 0) + 1
+        c2p, p2n = legs["client_to_proxy"], legs["proxy_to_node"]
+        want = "tls" if both else "cql"
+        ck.add(f"capture: every client-to-proxy connection starts with {'a TLS ClientHello' if both else 'a plaintext CQL frame'}",
+               c2p.get(want, 0) > 0 and not [k for k in c2p if k not in (want, "no data")], f"{c2p}")
+        ck.add("capture: every proxy-to-node connection starts with a TLS ClientHello",
+               p2n.get("tls", 0) > 0 and not [k for k in p2n if k not in ("tls", "no data")], f"{p2n}")
+
+    # 3. Refusals.
+    def stat_sum(stats, pattern):
+        return sum(v for k, v in stats.items() if re.search(pattern, k))
+
+    refusals = []
+    refused = [c for c in cases if c["mode"] == "refused"]
+    client_cases = {
+        "client-no-cert": "a client with no certificate",
+        "client-untrusted-cert": "a client with a certificate of another CA",
+        "client-plaintext": "a client that does not use TLS",
+        "client-distrusts-proxy": "a client that does not trust the CA of Envoy's certificate",
+    }
+    fault_cases = {
+        "envoy-no-client-cert": ("Envoy without a client certificate", "Cassandra"),
+        "envoy-untrusted-client-cert": ("Envoy with a certificate of another CA", "Cassandra"),
+        "envoy-wrong-node-san": ("a node presenting another node's certificate", "Envoy"),
+    }
+    fault_access, fault_stats = {}, {}
+    for name in fault_cases:
+        fd = os.path.join(d, "fault-" + name[len("envoy-"):])
+        fault_access[name] = load_access(os.path.join(fd, "access.log"))
+        try:
+            fault_stats[name] = load_stats(os.path.join(fd, "stats.json"))
+        except (OSError, ValueError):
+            fault_stats[name] = {}
+    for c in refused:
+        source = fault_ip if c["case"] in fault_cases else proxy_ip
+        what = client_cases.get(c["case"]) or fault_cases.get(c["case"], (c["case"],))[0]
+        label = f"{c['driver']}: {what}"
+        err = driver_error(c)
+        ck.add(f"{label} cannot log in", c["rc"] != 0 and bool(err), f"exit {c['rc']}; {err or 'no FAIL line'}")
+        logins = [e for e in in_window(audit, c["start_ms"], c["end_ms"])
+                  if e["source"] == source and e.get("type") == "LOGIN_SUCCESS"]
+        ck.add(f"{label}: no login reaches Cassandra from {source}", not logins, f"{len(logins)} LOGIN_SUCCESS events")
+        row = dict(driver=c["driver"], case=c["case"], what=what, rc=c["rc"], driver_error=err, log=c["log"])
+        if c["case"] in client_cases:
+            # tcp_proxy logs a connection even when the TLS handshake with the client failed.
+            opened = [e for e in conns_of(access_refusals, c) if e.get("upstream")]
+            row["upstream_connections_opened"] = len(opened)
+            row["bytes_forwarded"] = sum(int(e.get("bytes_received") or 0) + int(e.get("bytes_sent") or 0) for e in opened)
+            ck.add(f"{label}: Envoy forwarded nothing in either direction", row["bytes_forwarded"] == 0,
+                   f"{row['bytes_forwarded']} bytes")
+            ck.add(f"{label}: Envoy opened no connection to Cassandra for it", not opened,
+                   f"{len(opened)} upstream connections to {sorted({e['upstream'] for e in opened})} (nothing was sent on them); "
+                   "tcp_proxy connects at accept unless upstream_connect_mode says otherwise", warn=not late_connect)
+        if c["case"] in fault_cases:
+            fa = conns_of(fault_access[c["case"]], c)
+            row["envoy_access_log"] = [dict(flags=e.get("flags"), upstream=e.get("upstream"),
+                                           upstream_failure=e.get("upstream_failure"),
+                                           bytes_sent=e.get("bytes_sent")) for e in fa[:4]]
+        refusals.append(row)
+    if both:
+        for name in client_cases:
+            ck.add(f"refusal cases ran: {name}", len([c for c in refused if c["case"] == name]) == len(drivers))
+        try:
+            s0, s1 = load_stats(os.path.join(d, "stats-0.json")), load_stats(os.path.join(d, "stats-1.json"))
+        except (OSError, ValueError):
+            s0, s1 = {}, {}
+        deltas = {k: stat_sum(s1, rf"^listener\..*\.ssl\.{k}$") - stat_sum(s0, rf"^listener\..*\.ssl\.{k}$")
+                  for k in ("fail_verify_no_cert", "fail_verify_error", "fail_verify_san", "connection_error", "handshake")}
+        n = len(drivers)
+        # A client whose certificate is not from a CA Envoy names in its CertificateRequest may
+        # send none at all (Go and Java do), so the two counters are only meaningful together.
+        ck.add("Envoy counted every handshake without a certificate or with one it could not verify",
+               deltas["fail_verify_no_cert"] >= n and deltas["fail_verify_no_cert"] + deltas["fail_verify_error"] >= 2 * n,
+               f"listener ssl.fail_verify_no_cert +{deltas['fail_verify_no_cert']}, ssl.fail_verify_error "
+               f"+{deltas['fail_verify_error']} over {2 * n} such runs")
+    else:
+        deltas = {}
+    fault_summary = {}
+    for name, (what, who) in fault_cases.items():
+        ck.add(f"refusal cases ran: {name}", len([c for c in refused if c["case"] == name]) == len(drivers))
+        st, fa = fault_stats[name], fault_access[name]
+        summary = dict(
+            connections=len(fa), flags=count_by(fa, lambda e: str(e.get("flags"))),
+            upstream_failure=count_by(fa, lambda e: str(e.get("upstream_failure"))),
+            bytes_sent_to_client=sum(int(e.get("bytes_sent") or 0) for e in fa),
+            cluster_ssl={k: stat_sum(st, rf"^cluster\..*\.ssl\.{k}$") for k in
+                         ("fail_verify_san", "fail_verify_error", "connection_error", "handshake")},
+            upstream_cx_connect_fail=stat_sum(st, r"^cluster\..*\.upstream_cx_connect_fail$"),
+            upstream_cx_destroy_remote=stat_sum(st, r"^cluster\..*\.upstream_cx_destroy_remote$"))
+        fault_summary[name] = summary
+        ck.add(f"{what}: the broken Envoy saw the client connections", len(fa) >= len(drivers), f"{len(fa)} access log lines")
+        if who == "Envoy":
+            ck.add(f"{what}: refused by Envoy's SAN check, nothing sent on",
+                   summary["cluster_ssl"]["fail_verify_san"] >= len(drivers) and summary["cluster_ssl"]["handshake"] == 0,
+                   f"cluster ssl.fail_verify_san {summary['cluster_ssl']['fail_verify_san']}, completed upstream "
+                   f"handshakes {summary['cluster_ssl']['handshake']}; upstream_failure {summary['upstream_failure']}")
+        else:
+            ck.add(f"{what}: refused by Cassandra (no CQL reply ever reached a client)",
+                   summary["bytes_sent_to_client"] == 0 and summary["cluster_ssl"]["fail_verify_san"] == 0,
+                   f"{summary['bytes_sent_to_client']} bytes sent to clients; flags {summary['flags']}; "
+                   f"upstream_failure {summary['upstream_failure']}")
+    from_fault = [e for e in audit if fault_ip and e["source"] == fault_ip]
+    ck.add(f"Cassandra's audit log has no event at all from the broken Envoy ({fault_ip})", not from_fault,
+           f"{len(from_fault)} events: {count_by(from_fault, 'type')}")
+
+    what = {"upstream": "clients -> Envoy plaintext, Envoy -> nodes mutual TLS",
+            "both": "mutual TLS on both hops"}.get(mode, mode)
+    lines = [f"Transparent mTLS, TLS_MODE={mode} ({what}); cql_proxy {cfg.get('cql_filter')}, proxy at {proxy_ip}.",
+             f"{len(ck.items) - len([c for c in ck.items if not c['ok']])} of {len(ck.items)} checks hold. "
+             "Clients log in with their own role and password in every case."]
+    for r in positive:
+        if "proxied_rc" not in r:
+            continue
+        lines.append(f"  {r['driver']:<7} full workload: direct exit {r['direct_rc']}, proxied exit {r['proxied_rc']}, {r['steps']} steps; "
+                     f"audit events from the proxy {r['audit_users_via_proxy']}")
+        lines.append(f"          proxy connections {r['proxy_connections']}: client identity {r['peer_uri_san']}; nodes {r['upstream_nodes']}")
+        if r.get("logins_around_proxy") or r.get("audit_around_proxy"):
+            lines.append(f"          {r['audit_around_proxy']} audit events ({r['logins_around_proxy']} logins) came from the client's own "
+                         "address: pools opened around the proxy (no topology rewriting)")
+        if "second_identity" in r:
+            lines.append(f"          second certificate ({r['second_identity']['cert']}): {r['second_identity']['peer_uri_san']}")
+    if pcap is not None:
+        lines.append(f"  capture, first bytes of each connection: client->proxy {legs['client_to_proxy']}, "
+                     f"proxy->node {legs['proxy_to_node']}, client->node {legs['client_to_node']}")
+    if refusals:
+        lines.append("  refused, as the driver reports it:")
+        for r in refusals:
+            lines.append(f"    {r['driver']:<7} {r['case']:<28} exit {r['rc']}  {r['driver_error'][:230]}")
+    for name, sm in fault_summary.items():
+        lines.append(f"  broken Envoy, {name[len('envoy-'):]}: flags {sm['flags']}, upstream_failure {sm['upstream_failure']}, "
+                     f"cluster ssl {sm['cluster_ssl']}")
+    if deltas:
+        lines.append(f"  Envoy listener ssl counters over the client refusals: {deltas}")
+    problems = ck.lines(only_problems=True)
+    lines += problems if problems else ["  every check holds"]
+    finish(run, "tls", dict(status=ck.status(), tls_mode=mode, checks=ck.items, drivers=positive, capture=legs,
+                            refusals=refusals, broken_envoy=fault_summary, listener_ssl_deltas=deltas), "\n".join(lines))
+
+
 # ---- init, skip, summary --------------------------------------------------------------------------
 
 def cmd_init(a):
@@ -985,7 +1313,8 @@ def cmd_summary(a):
         lines.append(f"  {r['scenario']:<12} {r['status'].upper():<14} {r.get('reason') or (first[0].strip() if first else '')}")
     failed = [r["scenario"] for r in results if r["status"] not in NOT_FAILURES]
     overall = "fail" if failed else "pass"
-    proxy = cfg["proxy_kind"] + (f" (cql_proxy {cfg.get('cql_filter')}, topology {cfg.get('topology_mode')})"
+    proxy = cfg["proxy_kind"] + (f" (cql_proxy {cfg.get('cql_filter')}, topology {cfg.get('topology_mode')}, "
+                                 f"tls {cfg.get('tls_mode', 'off')})"
                                  if cfg["proxy_kind"] == "envoy" else " stand-in: harness check, not a proxy result")
     text = (f"proxied run {os.path.basename(os.path.abspath(a.run))}: {overall.upper()}\n"
             f"  proxy: {proxy}; {cfg.get('proxy_version', '')}\n" + "\n".join(lines) +
@@ -1003,7 +1332,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("passthrough", cmd_passthrough), ("audit", cmd_audit), ("stats", cmd_stats),
-                     ("mirrored", cmd_mirrored), ("failover", cmd_failover), ("summary", cmd_summary)):
+                     ("mirrored", cmd_mirrored), ("failover", cmd_failover), ("tls", cmd_tls),
+                     ("summary", cmd_summary)):
         p = sub.add_parser(name)
         p.add_argument("--run", required=True)
         p.set_defaults(fn=fn)

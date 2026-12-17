@@ -74,6 +74,12 @@ public final class Workload {
   private static int duration = 600;
   private static int intervalMs = 20;
   private static boolean verbose = false;
+  // TLS: off unless --tls-truststore is given. Stores are PKCS12 or JKS.
+  private static String tlsTruststore = "";
+  private static String tlsKeystore = "";
+  private static String tlsStorePass = "";
+  private static boolean tlsVerifyHost = true;
+  private static boolean tlsReverseDns = false;
 
   private static boolean failed = false;
 
@@ -142,6 +148,23 @@ public final class Workload {
     }
     if (!compress.equals("none")) {
       cfg = cfg.withString(DefaultDriverOption.PROTOCOL_COMPRESSION, compress);
+    }
+    if (!tlsTruststore.isEmpty()) {
+      // The driver's own factory, as an application would configure it in application.conf
+      // (advanced.ssl-engine-factory). The chain is always verified against the truststore.
+      // With hostname-validation the JDK checks the certificate against the name the driver
+      // gives the SSLEngine: the address of the connection (contact point or discovered peer),
+      // or, with allow-dns-reverse-lookup-san (the driver's default, true), whatever reverse
+      // DNS answers for that address. The driver has no setting for a fixed server name.
+      cfg = cfg.withString(DefaultDriverOption.SSL_ENGINE_FACTORY_CLASS, "DefaultSslEngineFactory")
+          .withString(DefaultDriverOption.SSL_TRUSTSTORE_PATH, tlsTruststore)
+          .withString(DefaultDriverOption.SSL_TRUSTSTORE_PASSWORD, tlsStorePass)
+          .withBoolean(DefaultDriverOption.SSL_HOSTNAME_VALIDATION, tlsVerifyHost)
+          .withBoolean(DefaultDriverOption.SSL_ALLOW_DNS_REVERSE_LOOKUP_SAN, tlsReverseDns);
+      if (!tlsKeystore.isEmpty()) {
+        cfg = cfg.withString(DefaultDriverOption.SSL_KEYSTORE_PATH, tlsKeystore)
+            .withString(DefaultDriverOption.SSL_KEYSTORE_PASSWORD, tlsStorePass);
+      }
     }
     var b = CqlSession.builder()
         .withConfigLoader(cfg.build())
@@ -483,6 +506,11 @@ public final class Workload {
         case "scenario" -> scenario = v;
         case "duration" -> duration = Integer.parseInt(v);
         case "interval-ms" -> intervalMs = Integer.parseInt(v);
+        case "tls-truststore" -> tlsTruststore = v;
+        case "tls-keystore" -> tlsKeystore = v;
+        case "tls-store-pass" -> tlsStorePass = v;
+        case "tls-verify-host" -> tlsVerifyHost = Boolean.parseBoolean(v);
+        case "tls-reverse-dns" -> tlsReverseDns = Boolean.parseBoolean(v);
         default -> usage("unknown flag " + a[i - 1]);
       }
     }
@@ -498,7 +526,9 @@ public final class Workload {
     log(err);
     log("usage: java-workload [--hosts h1,h2] [--port 9042] [--dc dc1] [--proto 0|3|4|5]"
         + " [--compress none|snappy|lz4] [--user u] [--pass p] [--ro-user u] [--ro-pass p]"
-        + " [--scenario full|badcreds|handshake|failover] [--duration s] [--interval-ms n] [-v]");
+        + " [--scenario full|badcreds|handshake|failover] [--duration s] [--interval-ms n] [-v]"
+        + " [--tls-truststore ca.p12 [--tls-keystore client.p12] --tls-store-pass pw"
+        + " [--tls-verify-host true|false] [--tls-reverse-dns true|false]]");
     System.exit(2);
   }
 

@@ -25,6 +25,7 @@ found in Cassandra's audit log. Standard library only.
 import argparse
 import json
 import socket
+import ssl
 import struct
 import sys
 
@@ -65,8 +66,10 @@ def value(b):
 class Conn:
     """One connection; counts every frame sent and received."""
 
-    def __init__(self, host, port, timeout):
+    def __init__(self, host, port, timeout, tls=None):
         self.sock = socket.create_connection((host, port), timeout=timeout)
+        if tls is not None:  # the frames are the same; only the transport differs
+            self.sock = tls.wrap_socket(self.sock, server_hostname=host)
         self.stream = 0
         self.sent, self.received, self.errors = {}, {}, {}
         self.transcript = []
@@ -135,7 +138,15 @@ def main():
     ap.add_argument("--ro-user", default="app_ro")
     ap.add_argument("--ro-pass", default="app_ro_pw")
     ap.add_argument("--timeout", type=float, default=15.0)
+    ap.add_argument("--tls-ca", help="PEM CA file: talk TLS (the proxy terminates it, TLS_MODE=both)")
+    ap.add_argument("--tls-cert", help="PEM client certificate")
+    ap.add_argument("--tls-key", help="PEM key of --tls-cert")
     a = ap.parse_args()
+    tls = None
+    if a.tls_ca:
+        tls = ssl.create_default_context(ssl.Purpose.SERVER_AUTH, cafile=a.tls_ca)
+        if a.tls_cert:
+            tls.load_cert_chain(a.tls_cert, a.tls_key)
     if not a.tag.replace("-", "").replace("_", "").isalnum():
         sys.exit("cqlprobe: --tag may hold letters, digits, - and _ only")
 
@@ -146,7 +157,7 @@ def main():
             failures.append(text)
 
     def connect():
-        c = Conn(a.host, a.port, a.timeout)
+        c = Conn(a.host, a.port, a.timeout, tls)
         conns.append(c)
         return c
 
