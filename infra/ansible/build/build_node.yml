@@ -28,7 +28,7 @@
     build_user: build
     # Upstream, read-only. Point this at a fork to work on the extension.
     envoy_repo_url: https://github.com/envoyproxy/envoy.git
-    envoy_version: main
+    envoy_version: 3509bdc5a7285b6c74948699fdec1c43e39d3bb6   # the commit envoy/ was written against; bump both together
     envoy_src_dir: /srv/envoy
     envoy_build_dir: /srv/envoy-build
     cache_mount: "{{ envoy_build_dir }}/persist"
