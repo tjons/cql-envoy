@@ -1,0 +1,108 @@
+# request bytes=5288 frames=51
+# note: switched to v5 segment framing after STARTUP (offset 269)
+# note: 50 segments (26 compressed), all CRCs valid
+> v5 s=     0 STARTUP        f=-   len=    260 CLIENT_ID=461f8375-205b-4489-8518-2d30d9816c55 COMPRESSION=lz4 CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v5 s=     0 AUTH_RESPONSE  f=C   len=     21 <compressed body>
+> v5 s=     0 QUERY          f=C   len=     47 <compressed body>
+> v5 s=     0 QUERY          f=C   len=     23 <compressed body>
+> v5 s=     0 QUERY          f=C   len=     55 <compressed body>
+> v5 s=     0 SEGMENT        f=-   len=     88 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=     93 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    102 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    102 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    104 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    104 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    155 <compressed segment, self_contained=True>
+> v5 s=     0 PREPARE        f=C   len=     32 <compressed body>
+> v5 s=     0 SEGMENT        f=-   len=    138 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=     86 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=     98 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=     81 <compressed segment, self_contained=True>
+> v5 s=     0 PREPARE        f=C   len=     82 <compressed body>
+> v5 s=     0 SEGMENT        f=-   len=     85 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    142 <compressed segment, self_contained=True>
+> v5 s=     0 PREPARE        f=C   len=     75 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     62 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     77 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     43 <compressed body>
+> v5 s=     0 EXECUTE        f=C   len=     77 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     45 <compressed body>
+> v5 s=     0 SEGMENT        f=-   len=     87 <compressed segment, self_contained=True>
+> v5 s=     0 PREPARE        f=C   len=     46 <compressed body>
+> v5 s=     0 SEGMENT        f=-   len=    135 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    298 <compressed segment, self_contained=True>
+> v5 s=     0 PREPARE        f=C   len=     74 <compressed body>
+> v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=     62 <compressed segment, self_contained=True>
+> v5 s=     0 PREPARE        f=C   len=     77 <compressed body>
+> v5 s=     0 EXECUTE        f=C   len=     74 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     77 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     77 <compressed body>
+> v5 s=     0 SEGMENT        f=-   len=    100 <compressed segment, self_contained=True>
+> v5 s=     0 PREPARE        f=C   len=     67 <compressed body>
+> v5 s=     0 PREPARE        f=C   len=     40 <compressed body>
+> v5 s=     0 QUERY          f=C   len=     42 <compressed body>
+> v5 s=     0 QUERY          f=C   len=     34 <compressed body>
+> v5 s=     0 QUERY          f=C   len=     22 <compressed body>
+> v5 s=     0 QUERY          f=C   len=     23 <compressed body>
+# response bytes=4813 frames=51
+# note: switched to v5 segment framing after AUTHENTICATE (offset 58)
+# note: 50 segments (27 compressed), all CRCs valid
+< v5 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     0 SEGMENT        f=-   len=     64 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed
+< v5 s=     0 RESULT         f=-   len=     41 Schema_change DROPPED TABLE testbed
+< v5 s=     0 RESULT         f=-   len=     36 Schema_change UPDATED TABLE testbed
+< v5 s=     0 SEGMENT        f=-   len=    489 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 SEGMENT        f=-   len=     94 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 SEGMENT        f=-   len=    133 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 SEGMENT        f=-   len=    126 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    138 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    125 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    125 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     86 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    227 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    143 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    136 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    158 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     62 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     95 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     97 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=     92 Prepared id=01888851a14c
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 SEGMENT        f=-   len=    254 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    109 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=     50 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    117 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    104 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    111 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 SEGMENT        f=-   len=    111 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    111 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=      4 Void
+< v5 s=     0 SEGMENT        f=-   len=    118 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    105 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     74 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=     12 Set_keyspace system
+< v5 s=     0 RESULT         f=-   len=     12 Set_keyspace system
+< v5 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed

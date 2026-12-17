@@ -1,0 +1,8 @@
+# request bytes=297 frames=3
+> v4 s=     0 OPTIONS        f=-   len=      0
+> v4 s=     0 STARTUP        f=-   len=    242 CLIENT_ID=50fadc93-33dc-4984-b9e3-b566e49a894a CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v4 s=     0 AUTH_RESPONSE  f=-   len=     28 token=<24 bytes, redacted>
+# response bytes=238 frames=3
+< v4 s=     0 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v4 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=     0 ERROR          f=-   len=     60 code=0x0100(Bad_credentials) msg="Provided username app_rw and/or password are incorrect"

@@ -1,0 +1,16 @@
+# request bytes=529 frames=7
+> v4 s=     0 STARTUP        f=-   len=    242 CLIENT_ID=7a2a132d-53aa-4c44-b790-daf8f69c6a5c CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v4 s=     0 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v4 s=     0 QUERY          f=-   len=     44 cl=ONE q="SELECT cluster_name FROM system.local"
+> v4 s=     0 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+> v4 s=     0 PREPARE        f=-   len=     36 q="SELECT * FROM users WHERE id = ?"
+> v4 s=     0 EXECUTE        f=-   len=     57 id=1f449168b16a cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     46 q="INSERT INTO users (id, name) VALUES (?, ?)"
+# response bytes=895 frames=7
+< v4 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v4 s=     0 RESULT         f=-   len=     56 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed
+< v4 s=     0 RESULT         f=-   len=    105 Prepared id=1f449168b16a
+< v4 s=     0 RESULT         f=-   len=     71 Rows cols=3
+< v4 s=     0 RESULT         f=W   len=    534 Prepared id=598d33948407 warnings=1

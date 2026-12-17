@@ -49,7 +49,7 @@ matters for mTLS. **Verified on Cassandra 5.0.9 (test bed):** the
 | Multiplexing | Up to 32k stream IDs in flight, out-of-order responses, negative IDs for EVENTs |
 | Compression | Negotiated in STARTUP. Envoy must read bodies for authz, so v1 removes compression from negotiation, and LZ4 comes later (§6.1 says why it matters). |
 | Prepared statements | The ID is an MD5 of query + keyspace and belongs to a **node** (`UNPREPARED` otherwise). The PREPARED result carries `pk_indexes` and bind types. |
-| Topology | Drivers read `system.local` / `system.peers(_v2)` and connect to every node listed. `peers_v2` carries `native_port`, which allows **ports per node on one IP**. **gocql v2.2.0: confirmed.** It queries `system.peers_v2` and uses `native_port` as the host port (`host_source.go`). Java, Python and Node are still to check (P1). |
+| Topology | Drivers read `system.local` / `system.peers(_v2)` and connect to every node listed. `peers_v2` carries `native_port`, which allows **ports per node on one IP**. **gocql v2.2.0: confirmed.** It queries `system.peers_v2` and uses `native_port` as the host port (`host_source.go`). **Python 3.30.1 and Java 4.19.4 (2026-12-16):** both query `system.peers_v2` (fixtures) and take the host port from `native_port` (driver source only; every test-bed node uses 9042, so it is not exercised on the wire). **Java also reads legacy `system.peers` for schema agreement**, so both tables must be rewritten and filtered alike. Node is still to check (P1). |
 | Observed in fixtures | Cassandra 5.0 `SUPPORTED`: `PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta`, `COMPRESSION=snappy,lz4`. With version 0, gocql negotiates straight to v5. Cassandra attaches a **warning to every PREPARE made under `USE <keyspace>`**, so warning-flag parsing is a hot-path concern. Batch-size warnings only fire for multi-partition batches. |
 
 ---
@@ -138,11 +138,19 @@ and `REGISTER` behave exactly as they do with a direct connection.
 - The port mapping (host_id → port) comes from **EDS endpoint metadata**, set by
   the control plane. It must be stable for the life of a node and identical across
   every Envoy replica behind the VIP.
-- **[verify]** each driver's handling when the contact point (`VIP:9042`) and
-  the `system.local` row (`VIP:<port>`) differ: duplicate host entries, or a
-  control connection that reconnects to a different node than it thinks. Fallback:
-  make the contact port deterministic per Envoy replica, or route the
-  contact-port connection to the node the rewritten local row names.
+- **Contact point vs. `system.local` (observed for Python 3.30.1 and Java
+  4.19.4, `fixtures/*-v5-contact-alias`; gocql and Node still to check):** both
+  drivers keep the **contact address** as the endpoint of whichever node the
+  control connection reached, ignore that node's address in `system.local`, and
+  open that node's pool connections to the contact address too. No duplicate
+  host appears. **Open problem for mirrored mode (inferred, not tested):** with
+  contact point `VIP:9042`, that node's pool goes to `VIP:9042`, and if the
+  contact port balances across nodes the pool can land on a different node than
+  the token map assumes. Options: make the contact port sticky to one node per
+  client, or have clients list per-node ports as contact points.
+- EVENT addresses are matched against the `native_address:native_port` read from
+  `peers_v2` (driver source, both drivers), so events must be rewritten to the
+  same `VIP:<node port>` values.
 
 **Collapsed mode (optional): for clients without `peers_v2` or that can only reach
 one port**
@@ -302,7 +310,7 @@ Design choices that serve the budget:
 | Phase | Scope | Exit criteria |
 |---|---|---|
 | **P0: groundwork** | Upstream issue and sponsor; dev env (`ci/run_envoy_docker.sh` on arm64; on the Asahi 16K-page kernel try `--define tcmalloc=disabled` if Envoy crashes); docker-compose test bed (Cassandra 5.0 multi-node, PasswordAuthenticator, audit log on); capture gocql, Python and Java driver pcaps; **baseline benchmarks for a direct connection** | Fixtures and baseline numbers committed |
-| | **Progress (2026-12-03):** ✅ 3-node 5.0 test bed (auth, authz, audit). ✅ gocql fixtures for v3/v4/v5, negotiation, snappy, lz4 (v4 and v5) and bad credentials; all decode with `tools/cqldump.py`, v5 CRCs valid. ✅ Direct baseline (`bench/results/2026-12-03-direct.txt`). ✅ Upstream issue drafted (`docs/upstream-issue-draft.md`, not posted). ⏳ Python and Java driver fixtures. ⛔ Envoy build env: only 12 GB of disk free. | |
+| | **Progress (2026-12-03):** ✅ 3-node 5.0 test bed (auth, authz, audit). ✅ gocql fixtures for v3/v4/v5, negotiation, snappy, lz4 (v4 and v5) and bad credentials; all decode with `tools/cqldump.py`, v5 CRCs valid. ✅ Direct baseline (`bench/results/2026-12-03-direct.txt`). ✅ Upstream issue drafted (`docs/upstream-issue-draft.md`, not posted). ✅ Python and Java 4.x driver fixtures (2026-12-16). ✅ generic_proxy spike (`docs/generic-proxy-spike.md`): bespoke filter recommended. ⏳ Envoy build env: Hetzner VM code in `infra/`, not yet applied. | |
 | **P1: spikes** | (a) generic_proxy questions (§3); (b) a **driver compatibility matrix for mirrored mode**: peers_v2 port support and contact-point reconciliation in gocql, Java 4.x, Python and Node | Architecture decision; list of supported drivers per mode |
 | **P2: codec** | §4.1 for v4 with a header-only fast path, plus fuzzers | Every fixture round-trips; fuzzer clean |
 | **P3: mirrored proxy MVP** | Contact port and per-node ports; bound passthrough; topology and EVENT rewriting; EDS filtering; health checks; stats and access logs; benchmark harness in CI | Unmodified username/password drivers pass the functional suite; **audit log shows the real roles**; Cassandra grants enforced; **§6.1 budget met** |

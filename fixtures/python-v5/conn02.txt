@@ -1,0 +1,196 @@
+# request bytes=10120 frames=95
+# note: switched to v5 segment framing after STARTUP (offset 109)
+# note: 93 segments (0 compressed), all CRCs valid
+> v5 s=     0 OPTIONS        f=-   len=      0
+> v5 s=     1 STARTUP        f=-   len=     91 CQL_VERSION=3.4.7 DRIVER_NAME=Apache Cassandra Python Driver DRIVER_VERSION=3.30.1
+> v5 s=     2 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v5 s=     3 QUERY          f=-   len=     23 cl=ONE q="USE "testbed""
+> v5 s=     4 QUERY          f=-   len=     55 cl=LOCAL_QUORUM q="DROP TABLE IF EXISTS line_items"
+> v5 s=     5 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=     6 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=     7 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=     8 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=     9 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    10 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    11 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    12 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    13 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    14 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    15 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    16 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    17 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    18 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    19 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    20 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    21 QUERY          f=-   len=    106 cl=ONE q="SELECT * FROM system_schema.tables WHERE keyspace_name = 'testbed' AND table_name = 'line_items'"
+> v5 s=    22 QUERY          f=-   len=    107 cl=ONE q="SELECT * FROM system_schema.columns WHERE keyspace_name = 'testbed' AND table_name = 'line_items'"
+> v5 s=    23 QUERY          f=-   len=    107 cl=ONE q="SELECT * FROM system_schema.indexes WHERE keyspace_name = 'testbed' AND table_name = 'line_items'"
+> v5 s=    24 QUERY          f=-   len=    108 cl=ONE q="SELECT * FROM system_schema.triggers WHERE keyspace_name = 'testbed' AND table_name = 'line_items'"
+> v5 s=    25 QUERY          f=-   len=    104 cl=ONE q="SELECT * FROM system_schema.views WHERE keyspace_name = 'testbed' AND view_name = 'line_items'"
+> v5 s=    26 QUERY          f=-   len=    184 cl=LOCAL_QUORUM q="CREATE TABLE line_items ( tenant_id text, order_id uuid, line int, sku text, qty int, PRIMARY KEY ((tenant_..."
+> v5 s=    27 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    28 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    29 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    30 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    31 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    32 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    33 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    34 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    35 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    36 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    37 QUERY          f=-   len=    106 cl=ONE q="SELECT * FROM system_schema.tables WHERE keyspace_name = 'testbed' AND table_name = 'line_items'"
+> v5 s=    38 QUERY          f=-   len=    107 cl=ONE q="SELECT * FROM system_schema.columns WHERE keyspace_name = 'testbed' AND table_name = 'line_items'"
+> v5 s=    39 QUERY          f=-   len=    107 cl=ONE q="SELECT * FROM system_schema.indexes WHERE keyspace_name = 'testbed' AND table_name = 'line_items'"
+> v5 s=    40 QUERY          f=-   len=    108 cl=ONE q="SELECT * FROM system_schema.triggers WHERE keyspace_name = 'testbed' AND table_name = 'line_items'"
+> v5 s=    41 QUERY          f=-   len=    104 cl=ONE q="SELECT * FROM system_schema.views WHERE keyspace_name = 'testbed' AND view_name = 'line_items'"
+> v5 s=    42 QUERY          f=-   len=    135 cl=LOCAL_QUORUM q="CREATE TABLE page_views ( tenant_id text, day date, hits counter, PRIMARY KEY (tenant_id, day))"
+> v5 s=    43 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    44 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    45 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    46 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    47 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    48 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    49 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    50 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    51 QUERY          f=-   len=    107 cl=ONE q="SELECT host_id, peer, peer_port, native_address, native_port, schema_version FROM system.peers_v2"
+> v5 s=    52 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=    53 QUERY          f=-   len=    106 cl=ONE q="SELECT * FROM system_schema.tables WHERE keyspace_name = 'testbed' AND table_name = 'page_views'"
+> v5 s=    54 QUERY          f=-   len=    107 cl=ONE q="SELECT * FROM system_schema.columns WHERE keyspace_name = 'testbed' AND table_name = 'page_views'"
+> v5 s=    55 QUERY          f=-   len=    107 cl=ONE q="SELECT * FROM system_schema.indexes WHERE keyspace_name = 'testbed' AND table_name = 'page_views'"
+> v5 s=    56 QUERY          f=-   len=    108 cl=ONE q="SELECT * FROM system_schema.triggers WHERE keyspace_name = 'testbed' AND table_name = 'page_views'"
+> v5 s=    57 QUERY          f=-   len=    104 cl=ONE q="SELECT * FROM system_schema.views WHERE keyspace_name = 'testbed' AND view_name = 'page_views'"
+> v5 s=    58 PREPARE        f=-   len=     91 q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)"
+> v5 s=    59 EXECUTE        f=-   len=    113 id=c3c18a4c8adb result_md=d41d8cd98f00 cl=LOCAL_QUORUM
+> v5 s=    60 QUERY          f=-   len=    157 cl=LOCAL_QUORUM q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES ('initech', 22222222-2222-2222-2222-222..."
+> v5 s=    61 PREPARE        f=-   len=     32 q="INSERT INTO users JSON ?"
+> v5 s=    62 PREPARE        f=-   len=     87 q="UPDATE line_items SET qty = ? WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v5 s=    63 PREPARE        f=-   len=     80 q="DELETE FROM line_items WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v5 s=    64 PREPARE        f=-   len=     82 q="SELECT line, sku, qty FROM line_items WHERE tenant_id = ? AND order_id = ?"
+> v5 s=    65 QUERY          f=-   len=    138 cl=LOCAL_QUORUM q="SELECT line, sku, qty FROM line_items WHERE tenant_id = 'acme' AND order_id = 11111111-1111-1111-1111-11111..."
+> v5 s=    66 PREPARE        f=-   len=     75 q="SELECT * FROM line_items WHERE tenant_id = ? AND order_id IN (?, ?)"
+> v5 s=    67 EXECUTE        f=-   len=    106 id=81f4fe5b06d6 result_md=40d97205a159 cl=LOCAL_QUORUM
+> v5 s=    68 PREPARE        f=-   len=     62 q="SELECT * FROM line_items WHERE qty > ? ALLOW FILTERING"
+> v5 s=    69 PREPARE        f=-   len=     77 q="SELECT * FROM line_items WHERE token(tenant_id, order_id) > ? LIMIT 5"
+> v5 s=    70 PREPARE        f=-   len=     43 q="SELECT * FROM users WHERE email = ?"
+> v5 s=    71 EXECUTE        f=-   len=     77 id=1458bf907e02 result_md=1447c8ec9002 cl=LOCAL_QUORUM
+> v5 s=    72 PREPARE        f=-   len=     45 q="SELECT JSON * FROM users WHERE id = ?"
+> v5 s=    73 EXECUTE        f=-   len=     78 id=dbb43a11d7f8 result_md=463b60e56892 cl=LOCAL_QUORUM
+> v5 s=    74 PREPARE        f=-   len=     46 q="UPDATE users SET name = ? WHERE id = ?"
+> v5 s=    75 BATCH          f=-   len=    223 type=LOGGED n=3 [ppp] cl=LOCAL_QUORUM
+> v5 s=    76 BATCH          f=-   len=    234 type=UNLOGGED n=2 [pq] cl=LOCAL_QUORUM
+> v5 s=    77 PREPARE        f=-   len=     74 q="INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS"
+> v5 s=    78 EXECUTE        f=-   len=    106 id=b007231d4140 result_md=d41d8cd98f00 cl=LOCAL_QUORUM
+> v5 s=    79 PREPARE        f=-   len=     58 q="UPDATE users SET name = ? WHERE id = ? IF name = ?"
+> v5 s=    80 EXECUTE        f=-   len=    104 id=8d4cb70ec906 result_md=d41d8cd98f00 cl=LOCAL_QUORUM
+> v5 s=    81 PREPARE        f=-   len=     77 q="UPDATE page_views SET hits = hits + 1 WHERE tenant_id = ? AND day = ?"
+> v5 s=    82 EXECUTE        f=-   len=     74 id=4cf71d3885d1 result_md=d41d8cd98f00 cl=LOCAL_QUORUM
+> v5 s=    83 PREPARE        f=-   len=     77 q="UPDATE page_views SET hits = hits + 2 WHERE tenant_id = ? AND day = ?"
+> v5 s=    84 PREPARE        f=-   len=     77 q="UPDATE page_views SET hits = hits + 3 WHERE tenant_id = ? AND day = ?"
+> v5 s=    85 BATCH          f=-   len=    104 type=COUNTER n=2 [pp] cl=LOCAL_QUORUM
+> v5 s=    86 PREPARE        f=-   len=     67 q="SELECT hits FROM page_views WHERE tenant_id = ? AND day = ?"
+> v5 s=    87 EXECUTE        f=-   len=     74 id=9c51f8314ca6 result_md=42a65a163c5f cl=LOCAL_QUORUM
+> v5 s=    88 PREPARE        f=-   len=     40 q="SELECT * FROM users WHERE id = ?"
+> v5 s=    89 EXECUTE        f=T   len=     78 id=1f449168b16a result_md=1447c8ec9002 cl=LOCAL_QUORUM
+> v5 s=    90 QUERY          f=-   len=    114 cl=LOCAL_ONE q="SELECT * FROM system_traces.events WHERE session_id = 430d07f0-f9cf-11f1-8d01-0f53db1d9796"
+> v5 s=    91 PREPARE        f=-   len=     48 q="SELECT * FROM no_such_table WHERE id = ?"
+> v5 s=    92 QUERY          f=-   len=     22 cl=ONE q="USE "system""
+> v5 s=    93 QUERY          f=-   len=     35 cl=LOCAL_QUORUM q="USE testbed"
+> v5 s=    94 QUERY          f=-   len=     23 cl=ONE q="USE "testbed""
+# response bytes=21128 frames=95
+# note: switched to v5 segment framing after AUTHENTICATE (offset 169)
+# note: 90 segments (0 compressed), all CRCs valid
+< v5 s=     0 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=     1 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=     2 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     3 RESULT         f=-   len=     13 Set_keyspace testbed
+< v5 s=     4 RESULT         f=-   len=     41 Schema_change DROPPED TABLE testbed
+< v5 s=     6 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     5 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=     7 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=     8 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     9 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    10 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    11 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    12 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    13 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    14 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    15 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    16 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    17 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    18 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    19 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    20 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    21 RESULT         f=-   len=    513 Rows cols=25
+< v5 s=    24 RESULT         f=-   len=    103 Rows cols=4
+< v5 s=    22 RESULT         f=-   len=    155 Rows cols=8
+< v5 s=    23 RESULT         f=-   len=    108 Rows cols=5
+< v5 s=    25 RESULT         f=-   len=    575 Rows cols=28
+< v5 s=    26 RESULT         f=-   len=     41 Schema_change CREATED TABLE testbed
+< v5 s=    28 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    27 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    29 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    30 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    31 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    32 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    33 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    34 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    35 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    36 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    37 RESULT         f=-   len=    997 Rows cols=25
+< v5 s=    39 RESULT         f=-   len=    108 Rows cols=5
+< v5 s=    40 RESULT         f=-   len=    103 Rows cols=4
+< v5 s=    38 RESULT         f=-   len=    561 Rows cols=8
+< v5 s=    41 RESULT         f=-   len=    575 Rows cols=28
+< v5 s=    42 RESULT         f=-   len=     41 Schema_change CREATED TABLE testbed
+< v5 s=    43 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    44 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    45 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    46 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    47 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    48 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    49 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    50 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    51 RESULT         f=-   len=    261 Rows cols=6
+< v5 s=    52 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=    53 RESULT         f=-   len=   1008 Rows cols=25
+< v5 s=    55 RESULT         f=-   len=    108 Rows cols=5
+< v5 s=    56 RESULT         f=-   len=    103 Rows cols=4
+< v5 s=    54 RESULT         f=-   len=    402 Rows cols=8
+< v5 s=    57 RESULT         f=-   len=    575 Rows cols=28
+< v5 s=    58 RESULT         f=W   len=    592 Prepared id=c3c18a4c8adb warnings=1
+< v5 s=    59 RESULT         f=-   len=      4 Void
+< v5 s=    60 RESULT         f=-   len=      4 Void
+< v5 s=    61 RESULT         f=-   len=     86 Prepared id=0ba658976a4f
+< v5 s=    62 RESULT         f=-   len=    125 Prepared id=59cba07fb3ef
+< v5 s=    63 RESULT         f=-   len=    118 Prepared id=ff013dc0a4d5
+< v5 s=    64 RESULT         f=-   len=    153 Prepared id=ed15864f52b5
+< v5 s=    65 RESULT         f=-   len=    332 Rows cols=3 has_more_pages
+< v5 s=    66 RESULT         f=-   len=    190 Prepared id=81f4fe5b06d6
+< v5 s=    67 RESULT         f=-   len=   1371 Rows cols=5
+< v5 s=    68 RESULT         f=-   len=    156 Prepared id=127b8cbe20cb
+< v5 s=    69 RESULT         f=-   len=    172 Prepared id=2e7b837cd06b
+< v5 s=    70 RESULT         f=-   len=    124 Prepared id=1458bf907e02
+< v5 s=    71 RESULT         f=-   len=    101 Rows cols=3
+< v5 s=    72 RESULT         f=-   len=    110 Prepared id=dbb43a11d7f8
+< v5 s=    73 RESULT         f=-   len=    135 Rows cols=1
+< v5 s=    74 RESULT         f=-   len=     92 Prepared id=01888851a14c
+< v5 s=    75 RESULT         f=-   len=      4 Void
+< v5 s=    76 RESULT         f=-   len=      4 Void
+< v5 s=    77 RESULT         f=-   len=    101 Prepared id=b007231d4140
+< v5 s=    78 RESULT         f=-   len=    122 Rows cols=4
+< v5 s=    79 RESULT         f=-   len=    100 Prepared id=8d4cb70ec906
+< v5 s=    80 RESULT         f=-   len=     50 Rows cols=1
+< v5 s=    81 RESULT         f=-   len=    103 Prepared id=4cf71d3885d1
+< v5 s=    82 RESULT         f=-   len=      4 Void
+< v5 s=    83 RESULT         f=-   len=    103 Prepared id=b87baa0f5129
+< v5 s=    84 RESULT         f=-   len=    103 Prepared id=74a1ac46fb81
+< v5 s=    85 RESULT         f=-   len=      4 Void
+< v5 s=    86 RESULT         f=-   len=    132 Prepared id=9c51f8314ca6
+< v5 s=    87 RESULT         f=-   len=     57 Rows cols=1
+< v5 s=    88 RESULT         f=-   len=    123 Prepared id=1f449168b16a
+< v5 s=    89 RESULT         f=T   len=    126 Rows cols=3 trace=430d07f0f9cf11f18d010f53db1d9796
+< v5 s=    90 RESULT         f=-   len=   2069 Rows cols=7
+< v5 s=    91 ERROR          f=-   len=     40 code=0x2200(Invalid) msg="table no_such_table does not exist"
+< v5 s=    92 RESULT         f=-   len=     12 Set_keyspace system
+< v5 s=    93 RESULT         f=-   len=     13 Set_keyspace testbed
+< v5 s=    94 RESULT         f=-   len=     13 Set_keyspace testbed

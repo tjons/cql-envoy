@@ -1,0 +1,4 @@
+# request bytes=9 frames=1
+> v65 s=     0 OPTIONS        f=-   len=      0
+# response bytes=113 frames=1
+< v5 s=     0 ERROR          f=-   len=    104 code=0x000a(Protocol_error) msg="Invalid or unsupported protocol version (65); supported versions are (3/v3, 4..."

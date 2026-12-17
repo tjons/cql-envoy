@@ -1,0 +1,32 @@
+# request bytes=932 frames=8
+# note: switched to v5 segment framing after STARTUP (offset 278)
+# note: 6 segments (4 compressed), all CRCs valid
+> v5 s=     0 OPTIONS        f=-   len=      0
+> v5 s=     0 STARTUP        f=-   len=    260 CLIENT_ID=4e765ede-69ce-4c22-a74d-05af71cbd165 COMPRESSION=lz4 CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v5 s=     0 AUTH_RESPONSE  f=C   len=     21 <compressed body>
+> v5 s=     0 QUERY          f=C   len=     47 <compressed body>
+> v5 s=     0 SEGMENT        f=-   len=     56 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=     77 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+# response bytes=27257 frames=18
+# note: switched to v5 segment framing after AUTHENTICATE (offset 169)
+# note: 16 segments (13 compressed), all CRCs valid
+< v5 s=     0 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     0 SEGMENT        f=-   len=     64 <compressed segment, self_contained=True>
+< v5 s=     0 READY          f=-   len=      0
+< v5 s=     0 SEGMENT        f=-   len=    956 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1035 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    778 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    164 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    287 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    154 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     97 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   3943 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1328 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   7696 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   9305 <compressed segment, self_contained=True>

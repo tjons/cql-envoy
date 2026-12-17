@@ -1,0 +1,42 @@
+# request bytes=1235 frames=20
+> v4 s=     0 OPTIONS        f=-   len=      0
+> v4 s=     0 STARTUP        f=-   len=    242 CLIENT_ID=7a2a132d-53aa-4c44-b790-daf8f69c6a5c CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v4 s=     0 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v4 s=     0 QUERY          f=-   len=     44 cl=ONE q="SELECT cluster_name FROM system.local"
+> v4 s=     0 REGISTER       f=-   len=     49 SCHEMA_CHANGE,STATUS_CHANGE,TOPOLOGY_CHANGE
+> v4 s=     0 QUERY          f=-   len=     33 cl=ONE q="SELECT * FROM system.local"
+> v4 s=     1 QUERY          f=-   len=     36 cl=ONE q="SELECT * FROM system.peers_v2"
+> v4 s=     0 QUERY          f=-   len=     64 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v4 s=     1 QUERY          f=-   len=     33 cl=ONE q="SELECT * FROM system.peers"
+> v4 s=     0 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system_schema.keyspaces"
+> v4 s=     1 QUERY          f=-   len=     44 cl=ONE q="SELECT * FROM system_schema.types"
+> v4 s=     2 QUERY          f=-   len=     45 cl=ONE q="SELECT * FROM system_schema.tables"
+> v4 s=     3 QUERY          f=-   len=     46 cl=ONE q="SELECT * FROM system_schema.columns"
+> v4 s=     4 QUERY          f=-   len=     46 cl=ONE q="SELECT * FROM system_schema.indexes"
+> v4 s=     5 QUERY          f=-   len=     44 cl=ONE q="SELECT * FROM system_schema.views"
+> v4 s=     6 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system_schema.functions"
+> v4 s=     7 QUERY          f=-   len=     49 cl=ONE q="SELECT * FROM system_schema.aggregates"
+> v4 s=     8 QUERY          f=-   len=     56 cl=ONE q="SELECT * FROM system_virtual_schema.keyspaces"
+> v4 s=     9 QUERY          f=-   len=     53 cl=ONE q="SELECT * FROM system_virtual_schema.tables"
+> v4 s=    10 QUERY          f=-   len=     54 cl=ONE q="SELECT * FROM system_virtual_schema.columns"
+# response bytes=117562 frames=20
+< v4 s=     0 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v4 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v4 s=     0 RESULT         f=-   len=     56 Rows cols=1
+< v4 s=     0 READY          f=-   len=      0
+< v4 s=     0 RESULT         f=-   len=   1084 Rows cols=20
+< v4 s=     1 RESULT         f=-   len=   1181 Rows cols=12
+< v4 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     1 RESULT         f=-   len=   1089 Rows cols=9
+< v4 s=     8 RESULT         f=-   len=    108 Rows cols=1
+< v4 s=     9 RESULT         f=-   len=   2796 Rows cols=3
+< v4 s=     1 RESULT         f=-   len=    102 Rows cols=4
+< v4 s=     7 RESULT         f=-   len=    167 Rows cols=8
+< v4 s=     6 RESULT         f=-   len=    175 Rows cols=8
+< v4 s=     2 RESULT         f=-   len=  27886 Rows cols=25
+< v4 s=    10 RESULT         f=-   len=  47980 Rows cols=8
+< v4 s=     5 RESULT         f=-   len=    575 Rows cols=28
+< v4 s=     4 RESULT         f=-   len=    367 Rows cols=5
+< v4 s=     0 RESULT         f=-   len=    799 Rows cols=3
+< v4 s=     3 RESULT         f=-   len=  32793 Rows cols=8

@@ -1,0 +1,94 @@
+# request bytes=3963 frames=46
+> v3 s=     0 STARTUP        f=-   len=    242 CLIENT_ID=09580ece-672f-4cfb-b4da-df1ca793e919 CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v3 s=     0 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v3 s=     0 QUERY          f=-   len=     44 cl=ONE q="SELECT cluster_name FROM system.local"
+> v3 s=     0 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+> v3 s=     0 QUERY          f=-   len=     52 cl=LOCAL_QUORUM q="DROP TABLE IF EXISTS line_items"
+> v3 s=     0 QUERY          f=-   len=    149 cl=LOCAL_QUORUM q="CREATE TABLE line_items ( tenant_id text, order_id uuid, line int, sku text, qty int, PRIMARY KEY ((tenant_..."
+> v3 s=     0 QUERY          f=-   len=    116 cl=LOCAL_QUORUM q="CREATE TABLE page_views ( tenant_id text, day date, hits counter, PRIMARY KEY (tenant_id, day))"
+> v3 s=     0 PREPARE        f=-   len=     87 q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)"
+> v3 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v3 s=     0 QUERY          f=-   len=    221 cl=LOCAL_QUORUM q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (:tenant, :order_id, :line, :sku, :qty)"
+> v3 s=     0 PREPARE        f=-   len=     28 q="INSERT INTO users JSON ?"
+> v3 s=     0 PREPARE        f=-   len=     83 q="UPDATE line_items SET qty = ? WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v3 s=     0 PREPARE        f=-   len=     76 q="DELETE FROM line_items WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v3 s=     0 PREPARE        f=-   len=     78 q="SELECT line, sku, qty FROM line_items WHERE tenant_id = ? AND order_id = ?"
+> v3 s=     0 EXECUTE        f=-   len=     65 id=ed15864f52b5 cl=LOCAL_QUORUM
+> v3 s=     0 EXECUTE        f=-   len=     94 id=ed15864f52b5 cl=LOCAL_QUORUM
+> v3 s=     0 QUERY          f=-   len=    154 cl=LOCAL_QUORUM q="SELECT line, sku, qty FROM line_items WHERE tenant_id = ? AND order_id = ?"
+> v3 s=     0 PREPARE        f=-   len=     71 q="SELECT * FROM line_items WHERE tenant_id = ? AND order_id IN (?, ?)"
+> v3 s=     0 PREPARE        f=-   len=     58 q="SELECT * FROM line_items WHERE qty > ? ALLOW FILTERING"
+> v3 s=     0 PREPARE        f=-   len=     73 q="SELECT * FROM line_items WHERE token(tenant_id, order_id) > ? LIMIT 5"
+> v3 s=     0 EXECUTE        f=-   len=     49 id=2e7b837cd06b cl=LOCAL_QUORUM
+> v3 s=     0 PREPARE        f=-   len=     39 q="SELECT * FROM users WHERE email = ?"
+> v3 s=     0 PREPARE        f=-   len=     41 q="SELECT JSON * FROM users WHERE id = ?"
+> v3 s=     0 PREPARE        f=-   len=     42 q="UPDATE users SET name = ? WHERE id = ?"
+> v3 s=     0 PREPARE        f=-   len=     70 q="INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS"
+> v3 s=     0 EXECUTE        f=-   len=     87 id=b007231d4140 cl=LOCAL_QUORUM
+> v3 s=     0 PREPARE        f=-   len=     54 q="UPDATE users SET name = ? WHERE id = ? IF name = ?"
+> v3 s=     0 PREPARE        f=-   len=     84 q="UPDATE page_views SET hits = hits + 1 WHERE tenant_id = ? AND day = '2026-12-01'"
+> v3 s=     0 EXECUTE        f=-   len=     45 id=24b30e20c007 cl=LOCAL_QUORUM
+> v3 s=     0 PREPARE        f=-   len=     84 q="UPDATE page_views SET hits = hits + 2 WHERE tenant_id = ? AND day = '2026-12-02'"
+> v3 s=     0 PREPARE        f=-   len=     84 q="UPDATE page_views SET hits = hits + 3 WHERE tenant_id = ? AND day = '2026-12-02'"
+> v3 s=     0 PREPARE        f=-   len=     74 q="SELECT hits FROM page_views WHERE tenant_id = ? AND day = '2026-12-02'"
+> v3 s=     0 PREPARE        f=-   len=     36 q="SELECT * FROM users WHERE id = ?"
+> v3 s=     0 QUERY          f=-   len=     98 cl=ONE q="SELECT * FROM system_traces.events WHERE session_id = ?"
+> v3 s=     0 PREPARE        f=-   len=     44 q="SELECT * FROM no_such_table WHERE id = ?"
+> v3 s=     0 QUERY          f=-   len=     19 cl=ONE q="USE "system""
+> v3 s=     0 QUERY          f=-   len=     32 cl=LOCAL_QUORUM q="USE testbed"
+> v3 s=     0 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+# response bytes=5454 frames=46
+< v3 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v3 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v3 s=     0 RESULT         f=-   len=     56 Rows cols=1
+< v3 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed
+< v3 s=     0 RESULT         f=-   len=     41 Schema_change DROPPED TABLE testbed
+< v3 s=     0 RESULT         f=-   len=     41 Schema_change CREATED TABLE testbed
+< v3 s=     0 RESULT         f=-   len=     41 Schema_change CREATED TABLE testbed
+< v3 s=     0 RESULT         f=-   len=    106 Prepared id=c3c18a4c8adb
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=     64 Prepared id=0ba658976a4f
+< v3 s=     0 RESULT         f=-   len=     99 Prepared id=59cba07fb3ef
+< v3 s=     0 RESULT         f=-   len=     92 Prepared id=ff013dc0a4d5
+< v3 s=     0 RESULT         f=-   len=    127 Prepared id=ed15864f52b5
+< v3 s=     0 RESULT         f=-   len=    170 Rows cols=3 has_more_pages
+< v3 s=     0 RESULT         f=-   len=    175 Rows cols=3 has_more_pages
+< v3 s=     0 RESULT         f=-   len=    163 Rows cols=3
+< v3 s=     0 RESULT         f=-   len=    164 Prepared id=81f4fe5b06d6
+< v3 s=     0 RESULT         f=-   len=    134 Prepared id=127b8cbe20cb
+< v3 s=     0 RESULT         f=-   len=    150 Prepared id=2e7b837cd06b
+< v3 s=     0 RESULT         f=-   len=    283 Rows cols=5
+< v3 s=     0 RESULT         f=-   len=    102 Prepared id=1458bf907e02
+< v3 s=     0 RESULT         f=-   len=     86 Prepared id=dbb43a11d7f8
+< v3 s=     0 RESULT         f=-   len=     68 Prepared id=01888851a14c
+< v3 s=     0 RESULT         f=-   len=     77 Prepared id=b007231d4140
+< v3 s=     0 RESULT         f=-   len=     50 Rows cols=1
+< v3 s=     0 RESULT         f=-   len=     76 Prepared id=8d4cb70ec906
+< v3 s=     0 RESULT         f=-   len=     72 Prepared id=24b30e20c007
+< v3 s=     0 RESULT         f=-   len=      4 Void
+< v3 s=     0 RESULT         f=-   len=     72 Prepared id=b7c9a95b77b8
+< v3 s=     0 RESULT         f=-   len=     72 Prepared id=948767922ba2
+< v3 s=     0 RESULT         f=-   len=    101 Prepared id=668b5b70efcd
+< v3 s=     0 RESULT         f=-   len=     99 Prepared id=1f449168b16a
+< v3 s=     0 RESULT         f=-   len=   2071 Rows cols=7
+< v3 s=     0 ERROR          f=-   len=     40 code=0x2200(Invalid) msg="table no_such_table does not exist"
+< v3 s=     0 RESULT         f=-   len=     12 Set_keyspace system
+< v3 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed
+< v3 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed

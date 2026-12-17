@@ -1,0 +1,16 @@
+# request bytes=558 frames=7
+> v4 s=     0 STARTUP        f=-   len=    263 CLIENT_ID=8e93b726-160a-405f-b785-174ed69f3b53 COMPRESSION=snappy CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v4 s=     0 AUTH_RESPONSE  f=C   len=     23 <compressed body>
+> v4 s=     0 QUERY          f=C   len=     46 <compressed body>
+> v4 s=     0 QUERY          f=C   len=     22 <compressed body>
+> v4 s=     0 PREPARE        f=C   len=     38 <compressed body>
+> v4 s=     0 PREPARE        f=C   len=     48 <compressed body>
+> v4 s=     0 EXECUTE        f=C   len=     55 <compressed body>
+# response bytes=789 frames=7
+< v4 s=     0 AUTHENTICATE   f=C   len=     51 <compressed body>
+< v4 s=     0 AUTH_SUCCESS   f=C   len=      6 <compressed body>
+< v4 s=     0 RESULT         f=C   len=     56 <compressed body>
+< v4 s=     0 RESULT         f=C   len=     15 <compressed body>
+< v4 s=     0 RESULT         f=C   len=     76 <compressed body>
+< v4 s=     0 RESULT         f=CW  len=    430 <compressed body>
+< v4 s=     0 ERROR          f=C   len=     92 <compressed body>
