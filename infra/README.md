@@ -162,20 +162,20 @@ most the idle window. The cache volume is detached by the delete and kept.
 - **An idle test bed does not count** unless its load reaches the threshold;
   the reaper stops its containers before deleting.
 
-The reaper needs a Hetzner API token on the VM:
+The reaper needs a Hetzner API token on the VM. `make configure` uses
+`CQL_REAPER_HCLOUD_TOKEN` if it is exported and otherwise the project token
+from `ENV_FILE` (`TF_VAR_hcloud_token`), which today is the inf project's.
+`ANSIBLE_ARGS='-e reaper_enabled=false'` opts out of the reaper.
 
-```sh
-export CQL_REAPER_HCLOUD_TOKEN=...   # read/write token for the server's project
-make configure
-```
-
-Hetzner tokens are scoped to a project, not to a server. The token sits in
-`/etc/cql-idle-reaper.env` (root only), but the `build` user is in the `docker`
-group and so can become root, and anyone who gets root on the VM can use the
-token against everything in that project. Put this VM in its own Hetzner
-project (its own token in `ENV_FILE` as `TF_VAR_hcloud_token`, and the SSH key
-uploaded there) so the token can reach nothing else. `make configure` refuses
-to run without the token; `ANSIBLE_ARGS='-e reaper_enabled=false'` opts out.
+**TODO: move this VM to its own Hetzner project.** Hetzner tokens are scoped
+to a project, not to a server. The token sits in `/etc/cql-idle-reaper.env`
+(root only), but the `build` user is in the `docker` group and so can become
+root, and anyone who gets root on the VM can use the token against everything
+in that project, including the inf stack. Accepted for now (decided
+2026-12-16). To fix: create a project in the Hetzner Console, upload the SSH
+key and generate a read/write token there, put that token in a separate env
+file as `TF_VAR_hcloud_token`, set `ssh_key_names` in `terraform.tfvars`, and
+run make with `ENV_FILE=` pointing at it. Do this while no server exists.
 
 After the reaper deletes the server, the tofu state still lists it. `make up`
 recreates it and `make down` clears it; either brings the state back in line.

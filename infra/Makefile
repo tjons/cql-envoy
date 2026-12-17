@@ -64,7 +64,11 @@ up: ## Create (or re-create) the server, attach the cache volume, write the inve
 inventory: ## Regenerate the ansible inventory from tofu outputs
 	cd $(TF_DIR) && source $(ENV_FILE) && ./gen-inventory.sh
 
-configure: ## Run the playbook: docker, toolchains, Envoy checkout, caches
+# The idle reaper's token defaults to the project token from ENV_FILE. That
+# puts a project-wide token on the VM; see the TODO in README.md.
+configure: ## Run the playbook: docker, toolchains, Envoy checkout, caches, idle reaper
+	source $(ENV_FILE)
+	export CQL_REAPER_HCLOUD_TOKEN="$${CQL_REAPER_HCLOUD_TOKEN:-$$TF_VAR_hcloud_token}"
 	$(ANSIBLE) $(PLAYBOOK) $(ANSIBLE_ARGS)
 
 ssh: ## Shell on the VM as the build user

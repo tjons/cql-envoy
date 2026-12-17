@@ -43,9 +43,9 @@
     jdk_package: java-21-openjdk-devel
     # Idle reaper: deletes this server through the Hetzner API when nobody is
     # using it (see cql-idle-reaper.sh). The token is read from the environment
-    # of the machine running ansible and is never defaulted: it ends up on the
-    # VM, where anyone who gets root can use it against the whole Hetzner
-    # project it belongs to.
+    # of the machine running ansible; `make configure` fills it from the project
+    # token in ENV_FILE. It ends up on the VM, where anyone who gets root can
+    # use it against the whole Hetzner project it belongs to.
     reaper_enabled: true
     reaper_token: "{{ lookup('ansible.builtin.env', 'CQL_REAPER_HCLOUD_TOKEN') }}"
     reaper_idle_minutes: 30
