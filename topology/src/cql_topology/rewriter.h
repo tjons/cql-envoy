@@ -55,12 +55,28 @@ struct ColumnRef {
   uint16_t type = 0;
 };
 
+// What the internode address columns carry: `peer` in the peers tables and
+// `broadcast_address` in system.local.
+enum class InternodeAddressMode : uint8_t {
+  // Untouched: the node's real internode address. Required for Java, which sends `peer`
+  // back to Cassandra in `WHERE peer = ...`; right for Python and Node, which only store it.
+  Keep,
+  // The node's advertised address, the same value as rpc_address / native_address. For
+  // gocql only. gocql finds the host for a failed connection pool, and for an UP / DOWN
+  // event, by IP in a map keyed by these two columns, so its own failure detection works
+  // only if they hold the address it connects to. In effect only with an address-per-node
+  // snapshot (TopologySnapshot::addressPerNode()); with any other map the columns are kept,
+  // because a shared address there would give every host the same key.
+  Advertise,
+};
+
 struct RowsContext {
   const TopologySnapshot& snapshot;
   TopologyState& state;
   // host_id of the node this connection is bound to, if known. Used for system.local rows
   // that do not select host_id; set from the first row that does.
   std::optional<HostId>& local_host_id;
+  InternodeAddressMode internode = InternodeAddressMode::Keep;
 };
 
 // Rewrites the rows of a result of `table` whose columns are `columns` (from the result
@@ -77,9 +93,11 @@ enum class EventAddressMode : uint8_t {
   // address they read: Python and Java (address and port), Node (address, with its own
   // configured port).
   Rewrite,
-  // Events for visible nodes pass with the address Cassandra sent. For gocql, which matches
-  // UP / DOWN by IP against `peer` / `broadcast_address`; those columns are not rewritten,
-  // so only the original address can match.
+  // Events for visible nodes pass with the address Cassandra sent. For gocql when `peer` /
+  // `broadcast_address` are kept: it matches UP / DOWN by IP against those columns, so only
+  // the original address can match. (With InternodeAddressMode::Advertise in effect the
+  // tracker rewrites events whatever this says, since the columns then hold the advertised
+  // address.)
   KeepOriginal,
 };
 

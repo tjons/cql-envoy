@@ -99,6 +99,7 @@ struct PreparedColumn {
 struct PreparedTopologyStatement {
   Table table = Table::None;
   std::vector<PreparedColumn> columns; // empty if the PREPARED result carried no metadata
+  bool restricted = false;             // the statement has a WHERE clause
 };
 
 struct StateLimits {

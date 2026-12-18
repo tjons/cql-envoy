@@ -196,6 +196,7 @@ bool sameValue(const Value& a, const Value& b) {
 
 bool isAddressColumn(std::string_view n) { return n == "rpc_address" || n == "native_address"; }
 bool isPortColumn(std::string_view n) { return n == "rpc_port" || n == "native_port"; }
+bool isInternodeColumn(std::string_view n) { return n == "peer" || n == "broadcast_address"; }
 
 // ---- the test bed's nodes, read out of the captures ----
 
@@ -282,8 +283,10 @@ struct Stats {
   int connections = 0, frames = 0, replaced = 0, rows_dropped = 0, cells = 0, local_unmapped = 0;
   int compressed_bodies = 0, lz4_segment_conns = 0, unsupported_version_frames = 0;
   int port_not_conveyed = 0; // legacy peers results flagged
+  int internode_cells = 0;   // peer / broadcast_address cells checked to hold the advertised address
   std::map<std::string, int> by_key; // "driver v4 system.peers_v2" -> replaced results
   std::map<std::string, int> dropped_by_table;
+  std::set<std::string> sets; // fixture sets replayed
   std::map<std::string, std::set<std::string>> queries; // driver -> matched statements
 };
 
@@ -295,9 +298,10 @@ struct Replay {
 
 // Feeds requests and responses to the tracker in an order consistent with the capture:
 // responses in order, and before each one every request up to the one it answers.
-Replay replay(const Conn& c, const std::shared_ptr<TopologyState>& state, Stats& stats) {
+Replay replay(const Conn& c, const std::shared_ptr<TopologyState>& state, Stats& stats,
+              const TrackerOptions& options = {}) {
   Replay rp;
-  ConnectionTracker tracker(state);
+  ConnectionTracker tracker(state, options);
   tracker.setCompression(c.compression);
   size_t next_request = 0;
   std::set<int16_t> outstanding;
@@ -373,7 +377,13 @@ std::string where(const Conn& c, const Rec& r) {
 }
 
 // Checks one connection's replay against the oracle. `snapshot` is what the tracker used.
-void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, Stats& stats) {
+// `advertise`: the internode columns (peer, broadcast_address) are expected to carry the
+// advertised address too.
+void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, Stats& stats,
+            bool advertise = false) {
+  const auto isAddress = [advertise](std::string_view name) {
+    return isAddressColumn(name) || (advertise && isInternodeColumn(name));
+  };
   std::vector<Rec> expected; // frames the rewritten stream must decode to
   for (size_t i = 0; i < c.responses.size(); i++) {
     const Rec& r = c.responses[i];
@@ -399,7 +409,7 @@ void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, S
       const int hid = columnIndex(in, "host_id");
       bool has_rewritable = false;
       for (const ColumnSpec& col : in.metadata.columns) {
-        has_rewritable |= isAddressColumn(col.name) || isPortColumn(col.name);
+        has_rewritable |= isAddress(col.name) || isPortColumn(col.name);
       }
       // Every topology result in the captures that has an address also has host_id.
       CHECK_MSG(hid >= 0 || !has_rewritable, where(c, r) << ": address without host_id");
@@ -419,7 +429,7 @@ void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, S
         addresses.push_back(node ? node->address : snapshot.contactAddress());
         for (size_t col = 0; col < rows[n].size(); col++) {
           const std::string_view name = in.metadata.columns[col].name;
-          must_change |= rows[n][col].hasData() && (isAddressColumn(name) || isPortColumn(name));
+          must_change |= rows[n][col].hasData() && (isAddress(name) || isPortColumn(name));
           legacy_port_lost |= table == Table::Peers && rows[n][col].hasData() && isAddressColumn(name) &&
                               ports.back() != snapshot.contactPort();
         }
@@ -478,7 +488,8 @@ void verify(const Conn& c, const Replay& rp, const TopologySnapshot& snapshot, S
       const auto& after = out_rows[k];
       for (size_t col = 0; col < before.size(); col++) {
         const std::string_view name = orig.result.rows.metadata.columns[col].name;
-        if (before[col].hasData() && isAddressColumn(name)) {
+        if (before[col].hasData() && isAddress(name)) {
+          stats.internode_cells += isInternodeColumn(name) ? 1 : 0;
           CHECK_MSG(sameValue(after[col], Value::of(addresses[k].bytes())),
                     where(c, r) << " column " << name);
         } else if (before[col].hasData() && isPortColumn(name)) {
@@ -521,16 +532,30 @@ struct RunResult {
 
 // Replays every capture against one snapshot. Each connection gets a tracker of its own;
 // the state is shared across all of them, as it would be across a listener's connections.
-RunResult runAll(const std::shared_ptr<const TopologySnapshot>& snapshot, bool same_size) {
+//
+// `drivers`: "" for all captures, "gocql" for gocql's only, "!gocql" for all the others.
+// `outputs`, if given, collects each connection's rewritten stream.
+RunResult runAll(const std::shared_ptr<const TopologySnapshot>& snapshot, bool same_size,
+                 const TrackerOptions& options = {}, std::string_view drivers = "",
+                 std::map<std::string, Buffer>* outputs = nullptr) {
   RunResult rr;
   auto state = std::make_shared<TopologyState>(snapshot);
+  const bool advertise =
+      options.internode_addresses == InternodeAddressMode::Advertise && snapshot->addressPerNode();
   for (const Conn& c : connections()) {
     if (!c.decoded) {
       continue;
     }
+    if (!drivers.empty() && (drivers[0] == '!' ? c.driver == drivers.substr(1) : c.driver != drivers)) {
+      continue;
+    }
     rr.stats.connections++;
-    const Replay rp = replay(c, state, rr.stats);
-    verify(c, rp, *snapshot, rr.stats);
+    rr.stats.sets.insert(c.set);
+    const Replay rp = replay(c, state, rr.stats, options);
+    verify(c, rp, *snapshot, rr.stats, advertise);
+    if (outputs != nullptr) {
+      (*outputs)[c.set + "/" + c.name] = rp.out;
+    }
     const bool lz4_segments = std::any_of(c.responses.begin(), c.responses.end(), [](const Rec& r) {
       return r.framing == Framing::SegmentsLz4;
     });
@@ -680,4 +705,91 @@ TEST(fixtures_port_per_node_hidden_and_ipv6) {
   report("port per node (IPv6 contact address), 172.30.42.13 hidden", rr);
   CHECK(rr.stats.rows_dropped > 0);
   CHECK(rr.stats.replaced > 0);
+}
+
+// ---- InternodeAddressMode::Advertise (gocql connections) ----
+
+namespace {
+
+TrackerOptions gocqlOptions() {
+  TrackerOptions o;
+  o.event_addresses = EventAddressMode::KeepOriginal;
+  o.internode_addresses = InternodeAddressMode::Advertise;
+  return o;
+}
+
+void printSets(const Stats& stats) {
+  std::string all;
+  for (const auto& set : stats.sets) {
+    all += " " + set;
+  }
+  std::printf("    sets:%s\n", all.c_str());
+}
+
+} // namespace
+
+TEST(fixtures_gocql_internode_advertised) {
+  // Every gocql capture, replayed as the filter would for a gocql connection: peer and
+  // broadcast_address carry the node's advertised address as well. No request is rejected
+  // (replay() checks), so gocql sends nothing that carries `peer` back.
+  for (const Layout layout : {Layout::AddressPerNode, Layout::AddressPerNode6}) {
+    const bool v6 = layout == Layout::AddressPerNode6;
+    const auto snapshot = snapshotFor(v6 ? "2001:db8::42" : "10.200.0.1", nodeMap(layout));
+    const RunResult rr = runAll(snapshot, !v6, gocqlOptions(), "gocql");
+    report(v6 ? "gocql, internode advertised, address per node (IPv6)"
+              : "gocql, internode advertised, address per node (IPv4)",
+           rr);
+    printSets(rr.stats);
+    CHECK(rr.stats.internode_cells > 0);
+    CHECK_EQ(rr.stats.rows_dropped, 0);
+    for (const char* version : {"v3", "v4", "v5"}) {
+      for (const char* table : {"system.local", "system.peers_v2", "system.peers"}) {
+        const std::string key = std::string("gocql ") + version + " " + table;
+        CHECK_MSG(rr.stats.by_key.count(key), "no rewritten result for " << key);
+      }
+    }
+    for (const char* set : {"gocql-v3", "gocql-v4", "gocql-v5", "gocql-v4-lz4", "gocql-v4-snappy", "gocql-v5-lz4",
+                            "gocql-v4-contact-alias", "gocql-v5-contact-alias"}) {
+      CHECK_MSG(rr.stats.sets.count(set), "fixture set " << set << " not replayed");
+    }
+  }
+  // With a node hidden the same filtering applies.
+  const auto hidden = snapshotFor("10.200.0.1", nodeMap(Layout::AddressPerNode, {"172.30.42.13"}));
+  const RunResult rr = runAll(hidden, false, gocqlOptions(), "gocql");
+  CHECK(rr.stats.rows_dropped > 0);
+  CHECK(rr.stats.internode_cells > 0);
+}
+
+TEST(fixtures_gocql_internode_port_per_node_is_keep) {
+  // With a port-per-node map the mode is not in effect: the output is byte for byte what
+  // the default options give.
+  const auto snapshot = snapshotFor("10.200.0.1", nodeMap(Layout::PortPerNode));
+  std::map<std::string, Buffer> with, without;
+  const RunResult a = runAll(snapshot, true, gocqlOptions(), "gocql", &with);
+  runAll(snapshot, true, {}, "gocql", &without);
+  CHECK_EQ(a.stats.internode_cells, 0);
+  CHECK(!with.empty());
+  CHECK(with == without);
+}
+
+TEST(fixtures_other_drivers_unaffected_by_default) {
+  // Java, Python and Node captures with default options: peer and broadcast_address are
+  // checked cell by cell to be the captured bytes (verify() with advertise off), in the
+  // layout the proxy runs in.
+  const auto snapshot = snapshotFor("10.200.0.1", nodeMap(Layout::AddressPerNode));
+  const RunResult rr = runAll(snapshot, true, {}, "!gocql");
+  report("java, python, node with default options", rr);
+  printSets(rr.stats);
+  CHECK_EQ(rr.stats.internode_cells, 0);
+  CHECK(rr.stats.replaced > 0);
+}
+
+TEST(fixtures_other_drivers_with_internode_advertised_by_mistake) {
+  // The mode switched on for connections that are not gocql. In these captures no driver
+  // sends a restricted peers read, so nothing is rejected (replay() checks) and the streams
+  // stay well-formed; the only difference is that peer / broadcast_address are advertised.
+  const auto snapshot = snapshotFor("10.200.0.1", nodeMap(Layout::AddressPerNode));
+  const RunResult rr = runAll(snapshot, true, gocqlOptions(), "!gocql");
+  report("java, python, node with internode advertised", rr);
+  CHECK(rr.stats.internode_cells > 0);
 }

@@ -24,6 +24,10 @@ struct Classification {
   // know the keyspace; the tracker settles it from the keyspace and table names in the
   // result metadata.
   bool qualified = false;
+  // True if a WHERE clause follows the table name. On the peers tables that is a lookup by
+  // the key the client read earlier (`WHERE peer = ...`), so it carries a value from a
+  // previous result back to Cassandra.
+  bool restricted = false;
   explicit operator bool() const { return table != Table::None; }
 };
 

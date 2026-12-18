@@ -14,7 +14,8 @@ enum class Role : uint8_t {
   HostId,    // host_id
   Address,   // rpc_address, native_address: where clients connect -> advertised address
   Port,      // rpc_port, native_port -> advertised port
-  Internode, // peer, broadcast_address: kept, used to identify the node
+  Internode, // peer, broadcast_address: identify the node; kept, or -> advertised address
+             // on connections that ask for it (gocql)
 };
 
 Role roleOf(const ColumnRef& c) {
@@ -68,6 +69,9 @@ bool rewriteRows(Table table, std::span<const ColumnRef> columns, const Rows& ro
     has_internode |= roles[i] == Role::Internode;
   }
   const bool peers = table != Table::Local;
+  // Advertising the internode columns needs one address per node.
+  const bool advertise_internode =
+      ctx.internode == InternodeAddressMode::Advertise && ctx.snapshot.addressPerNode();
   // Without any identifying column a peers row cannot be attributed to a node.
   const bool attributable = has_host_id || has_address || has_internode;
 
@@ -176,14 +180,15 @@ bool rewriteRows(Table table, std::span<const ColumnRef> columns, const Rows& ro
     kept++;
     for (size_t i = 0; i < ncols; i++) {
       const Value& cell = cells[i];
-      if (rewrite && cell.hasData() && roles[i] == Role::Address) {
+      if (rewrite && cell.hasData() &&
+          (roles[i] == Role::Address || (advertise_internode && roles[i] == Role::Internode))) {
         putI32(out, static_cast<int32_t>(address.size()));
         putBytes(out, address);
         if (!sameBytes(cell.data, address)) {
           outcome.cells_rewritten++;
           changed = true;
         }
-        if (table == Table::Peers && port != ctx.snapshot.contactPort()) {
+        if (table == Table::Peers && roles[i] == Role::Address && port != ctx.snapshot.contactPort()) {
           outcome.port_not_conveyed = true;
         }
       } else if (rewrite && cell.length == 4 && roles[i] == Role::Port) {

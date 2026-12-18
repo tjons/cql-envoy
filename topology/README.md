@@ -51,14 +51,20 @@ auto state = std::make_shared<TopologyState>(snapshot);
 state->setSnapshot(new_snapshot);            // any thread, any time
 
 // One per client connection, on that connection's thread.
-ConnectionTracker tracker(state);
+TrackerOptions options;                      // defaults suit Java, Python and Node
+if (connection_is_gocql) {                   // DRIVER_NAME hint or config override
+  options.event_addresses = EventAddressMode::KeepOriginal;
+  options.internode_addresses = InternodeAddressMode::Advertise;
+}
+ConnectionTracker tracker(state, options);
 tracker.setCompression(codec.compression()); // after STARTUP
 tracker.setLocalHostId(bound_node_host_id);  // optional
 
 // Request path, for QUERY / PREPARE / EXECUTE frames:
 switch (tracker.onRequest(header, body)) {
 case RequestAction::Ignore: case RequestAction::Track: /* forward */ break;
-case RequestAction::Reject: /* answer the stream with an ERROR, do not forward */ break;
+case RequestAction::Reject: /* answer the stream with an ERROR, do not forward;
+                               tracker.lastReject() is PendingFull or PeerLookup */ break;
 }
 // Response path: FrameSink::onHeader picks the body mode with
 tracker.wantsResponse(header) ? BodyMode::Buffered : BodyMode::Streamed;
@@ -148,17 +154,17 @@ says whether legacy-only clients can reach every node.
 | `rpc_address`, `native_address` (inet) | all | → the node's advertised address |
 | `native_port`, `rpc_port` (int) | `peers_v2`, `local` | → the node's advertised port |
 | `host_id` | all | untouched; identifies the node |
-| `peer`, `broadcast_address` (inet) | all | untouched; used to identify the node |
+| `peer`, `broadcast_address` (inet) | all | used to identify the node; untouched by default, → the node's advertised address with `InternodeAddressMode::Advertise` |
 | everything else, and null cells | all | untouched |
 
-**`peer` is not rewritten.** It is the internode address and the partition key of both
+**`peer` is not rewritten by default.** It is the internode address and the partition key of both
 peers tables. Java looks single nodes up with `… WHERE peer = :address [and peer_port =
 :port]`, sending back the value it read, so the value must stay the one Cassandra knows;
 gocql keys its IP-to-host map on `peer` / `broadcast_address`; Python only stores it as
 `broadcast_address`. No driver connects to it once `rpc_address` / `native_address` is
 valid, which it always is after the rewrite. The price: internode addresses (`peer`,
-`preferred_ip`, `broadcast_address`, `listen_address`) remain visible to clients. See
-"gocql" below for what this costs gocql and what the alternative would be.
+`preferred_ip`, `broadcast_address`, `listen_address`) remain visible to clients. gocql is
+the exception and has a mode of its own, below.
 
 **`system.local` carries the advertised endpoint of the node this connection reached**, not
 the contact endpoint. Every driver tested keeps the contact endpoint for the control node's
@@ -217,50 +223,97 @@ this gap once EDS knows the node. Also dropped: an event that arrives before EDS
 node; when the snapshot later gains a host the filter should emit a synthetic `NEW_NODE`
 (not built here; `serializeEvent` in the codec is enough to build one).
 
-**Event mode per driver** (`TrackerOptions::event_addresses`, one tracker per connection).
-The two modes are unchanged by address-per-node; what changed is that `Rewrite` now names a
-distinct address per node.
+**Options per driver** (`TrackerOptions`, one tracker per connection). Which driver a
+connection belongs to is the caller's call; STARTUP `DRIVER_NAME` is only a hint.
 
-| Driver | Matches events against | Mode |
-|---|---|---|
-| Python, Java | `native_address:native_port` as read from the peers rows | `Rewrite` |
-| Node | the address, with its own configured port | `Rewrite` (needs address-per-node) |
-| gocql | IP only, against `peer` (peers rows) / `broadcast_address` (local row) | `KeepOriginal` |
+| Driver | Matches events against | `event_addresses` | `internode_addresses` |
+|---|---|---|---|
+| Python, Java | `native_address:native_port` as read from the peers rows | `Rewrite` | `Keep` |
+| Node | the address, with its own configured port | `Rewrite` (needs address-per-node) | `Keep` |
+| gocql | IP only, against `peer` (peers rows) / `broadcast_address` (local row) | `KeepOriginal` | `Advertise` |
 
 `KeepOriginal` forwards events for visible nodes exactly as Cassandra sent them (hidden and
-unknown nodes are still dropped). Which driver a connection belongs to is the caller's
-call; STARTUP `DRIVER_NAME` is only a hint.
+unknown nodes are still dropped).
 
-**gocql.** Three facts from the v2.2.0 source: the ring's IP map is keyed by `peer` /
-`broadcast_address` (`ring.go` `hostIPToUUID`, `HostInfo.nodeToNodeAddress`); `handleNodeUp`
-/ `handleNodeDown` look the event IP up in that map and ignore the port (`events.go`); and
-when a host's pool cannot connect, `fillingStopped` calls
-`handleNodeDown(host.ConnectAddress(), port)` (`connectionpool.go`), a lookup of the
-*connect* address in the map keyed by the *internode* address. Directly connected, both are
-normally the same IP. Behind any rewrite the connect address is the advertised one, so:
+**gocql: `InternodeAddressMode::Advertise`.** Three facts from the v2.2.0 source: the
+ring's IP map is keyed by `broadcast_address` if the row has one, else `peer` (`ring.go`
+`hostIPToUUID`, `HostInfo.nodeToNodeAddress`); `handleNodeUp` / `handleNodeDown` look an IP
+up in that map and ignore the port (`events.go`); and when a host's pool cannot connect,
+`fillingStopped` calls `handleNodeDown(host.ConnectAddress(), port)`
+(`connectionpool.go`), a lookup of the *connect* address in the map keyed by the
+*internode* address. Connected directly both are the same IP. Behind the proxy the connect
+address is the advertised one, so with the columns kept gocql never marks a host down by
+itself and waits for Cassandra's own DOWN event (about 20 s after a node kill on the build
+VM, against 0.3 s direct).
 
-| | `peer` kept, `KeepOriginal` events (recommended) | `peer` kept, `Rewrite` events | `peer` → advertised address (not implemented) |
-|---|---|---|---|
-| Cassandra reports the node DOWN | event IP matches `peer` (if the node's native and internode IPs are equal, as when connected directly): host marked down, pool removed, policies told | no match: ignored | would match |
-| Cassandra reports UP | matches: pool refilled | no match: ring refresh | would match |
-| gocql's own connect failure (`fillingStopped`) | **no match: host is never marked down by this path** | same | would match: host marked down, retried by the reconnect ticker |
+With `Advertise`, on an address-per-node snapshot:
 
-With `KeepOriginal`, a node that Cassandra itself sees as down is handled as when connected
-directly. What is lost is gocql's own detection: if only the path through the proxy to a
-node fails, the host stays "up" in the policies, each query plan that selects it gets no
-connection from the pool (`Pick` returns nil and starts another fill) and moves on to the
-next host, and it recovers by itself once connects succeed. No `HostDown` is delivered and
-token-aware routing keeps trying that replica first.
+- `peer` (both peers tables) → the node's advertised address;
+- `broadcast_address` (`system.local`) → the bound node's advertised address (the contact
+  address if the node is not in the map);
+- events are rewritten to the advertised endpoint whatever `event_addresses` says, since
+  that is now what the hosts are keyed by;
+- a restricted read of a peers table (`… FROM system.peers[_v2] WHERE …`) is refused:
+  `onRequest` returns `Reject` and `lastReject()` is `RejectReason::PeerLookup`. Such a
+  statement sends a `peer` value back as the key, and Cassandra has no row for an
+  advertised address. gocql never sends one (its only topology statements are
+  `SELECT * FROM system.local WHERE key='local'`, `SELECT * FROM system.peers_v2`,
+  `SELECT * FROM system.peers` and `SELECT schema_version FROM system.local WHERE
+  key='local'`, in source, fixtures and the experiment below). A bare `peers` is let
+  through, since it may be a user table.
 
-The only rewrite that would make gocql's own detection work is `peer` → the node's
-advertised address, so that the map key equals the connect address; `Rewrite` events would
-then match too. It is possible only under address-per-node (with one shared address every
-host would get the same key), and only on connections known to be gocql: Java sends `peer`
-back to Cassandra in `WHERE peer = …`, which would then find nothing unless requests were
-translated back as well. The control node would still not match (its connect address is
-the contact address, its key `broadcast_address`). **This is not implemented and the
-decision not to rewrite `peer` stands**; it is an experiment worth running against real
-gocql before changing anything. Until then `KeepOriginal` is the route for gocql.
+`peer_port`, `preferred_ip`, `listen_address` and everything else stay as they are; gocql
+keys nothing on them. With any other snapshot (`addressPerNode()` false) the mode is not in
+effect: columns are kept and `event_addresses` applies, because one shared address in
+`peer` would give every host the same key. Hence `{KeepOriginal, Advertise}` for gocql.
+
+*Evidence.* `docs/gocql-peer-rewrite-check/` runs a real gocql v2.2.0 session against a
+fake three-node cluster on loopback addresses that serves the rows each candidate produces
+(`results.txt` there has every run). With the node's failure presented as a TCP reset:
+
+| Rows | Non-control node killed: marked down | Control node killed: marked down | Hosts re-added at control failover | Rewritten DOWN/UP event |
+|---|---|---|---|---|
+| as when connected directly | 36–123 ms | 45–156 ms | none | applied |
+| `peer`, `broadcast_address` kept (default) | never | never | none | ignored (original address: applied) |
+| `peer` advertised only | 33–128 ms, one run 1.1 s | 40–128 ms, one run 1.1 s | the control node, removed and added again | applied |
+| `peer` and local `broadcast_address` advertised (this mode) | 36–129 ms, one run 2.1 s | 47–164 ms | none | applied |
+
+Ranges are over 9 to 14 runs per row, many of them in parallel on one machine. The
+whole-second outliers are gocql's 1 s connect retry (point 1 below) firing once or twice;
+why it fired in those runs was not established. In every row gocql's token-aware policy
+routed to three hosts and a ring refresh kept host identities. `broadcast_address` matters for the control node: with only `peer` advertised
+its key changes when the control connection moves to another node (it turns from a local
+row into a peers row), and gocql removes the host and adds it again. If the client's
+contact point is a separate address rather than a node's own, that remove-and-add happens
+in every case, connected directly too, because the connect address itself changes.
+
+Three things outside this library decide the result, all measured in the same experiment:
+
+1. **How the proxy closes a client connection whose node is unreachable.** gocql retries a
+   failed connect 3 times, 1 s apart (`ConstantReconnectionPolicy`), unless the error is a
+   non-temporary `net.OpError`. A reset or a refused connection is one; a clean close
+   (EOF during the handshake) is not. Measured: about 0.1 s to mark the host down with a
+   reset, 3.05–3.15 s with a FIN, in every mode including the direct baseline.
+2. **Events are slow in gocql by construction.** It debounces events for 1 s, so a DOWN
+   event, real or synthesized by the proxy, is applied 1.0 s after it arrives. That works
+   without this mode too if the event carries the address the host is keyed by (the real
+   internode address when the columns are kept), including for the control node when the
+   event is written on the control connection just before it is closed. It cannot reach
+   0.3 s.
+3. **UP takes 10 s whatever the proxy does.** `cassVersion.nodeUpDelay` sleeps 10 s before
+   acting on an UP event for any version whose minor number is below 2, which includes
+   5.0. Measured 11.0 s from the event (1 s debounce + 10 s), the same as the 11–12 s the
+   VM run shows connected directly. Without an UP event a host marked down is retried only
+   by `ReconnectInterval` (60 s), so the event must arrive and must carry the advertised
+   address.
+
+*Switched on for another driver by mistake.* Python and Node only store the column; their
+fixtures replay cleanly with it advertised. Java uses it as the key of
+`SELECT * FROM system.peers_v2 WHERE peer = :address and peer_port = :port` when a node
+comes back up (`DefaultTopologyMonitor.refreshNode`); on such a connection that request is
+refused, Java logs a warning for the failed refresh and still marks the node up, without
+refreshed tokens for it. Nothing else in Java depends on the value. The Java fixtures
+contain no such lookup and replay cleanly.
 
 ## Not handled
 
@@ -272,5 +325,7 @@ gocql before changing anything. Until then `KeepOriginal` is the route for gocql
 - Internode addresses stay visible (see `peer` above). The rewrite steers drivers; it is
   not an access-control boundary.
 - Synthetic events on snapshot changes, and marking nodes down (PLAN §4.6).
+- Translating a `WHERE peer = …` value back to the real address; with advertised internode
+  columns such reads are refused instead.
 - Protocol versions above 5 are passed through untouched.
 - Collapsed mode.

@@ -208,7 +208,8 @@ Classification classifyStatement(std::string_view cql) {
   std::string_view second;
   const Tok after = lex.next(second);
   if (after != Tok::Dot) {
-    return {tableByName(first_kind, first), false};
+    const Table bare = tableByName(first_kind, first);
+    return {bare, false, bare != Table::None && after == Tok::Word && wordIs(second, "where")};
   }
   const Tok second_kind = lex.next(second);
   if (second_kind != Tok::Word && second_kind != Tok::Quoted) {
@@ -218,7 +219,12 @@ Classification classifyStatement(std::string_view cql) {
     return {};
   }
   const Table table = tableByName(second_kind, second);
-  return {table, table != Table::None};
+  if (table == Table::None) {
+    return {};
+  }
+  std::string_view next;
+  const bool restricted = lex.next(next) == Tok::Word && wordIs(next, "where");
+  return {table, true, restricted};
 }
 
 } // namespace cql::topology

@@ -1,0 +1,400 @@
+gocql v2.2.0 against the fake cluster in server.go, 2026-12-18. One run per line of each table; the per-run
+detail follows. Commands: go run . -mode M -contact C [-reset] [-farewell A]
+
+Columns: rows = what the address columns carry (see modes in main.go); contact = the client's contact point is
+node 0's own advertised address (node) or a separate address that reaches node 0 (alias); hosts = nodes that
+served keyed queries under the token-aware policy; refresh = host identity across a ring refresh; event columns =
+a STATUS_CHANGE DOWN then UP for a non-control node carrying that address; kill other / kill control = time until
+gocql reported the host down after the node became unreachable, with no event sent; up event = time from an UP
+event (advertised address) to gocql reporting the host up.
+
+## an unreachable node's connections are closed with RST
+rows                   contact hosts  refresh  event, advertised addr                         event, real addr                               kill other   kill control up event 
+direct                 node    3      stable   DOWN applied after 1001 ms, UP after 11003 ms                                                 91 ms        59 ms        11001 ms 
+peer-advertised        node    3      stable   DOWN applied after 1001 ms, UP after 11003 ms  DOWN ignored                                   1114 ms      84 ms        11003 ms 
+peer-kept              node    3      stable   DOWN ignored                                   DOWN applied after 1000 ms, UP after 11004 ms  never        never        n/a (never down)
+peer+local-advertised  node    3      stable   DOWN applied after 1000 ms, UP after 11004 ms  DOWN ignored                                   36 ms        85 ms        11003 ms 
+peer+local-dialed      node    3      stable   DOWN applied after 1001 ms, UP after 11003 ms  DOWN ignored                                   58 ms        65 ms        11002 ms 
+direct                 alias   3      stable   DOWN applied after 1000 ms, UP after 11002 ms                                                 74 ms        156 ms       11004 ms 
+peer-advertised        alias   3      stable   DOWN applied after 1001 ms, UP after 11002 ms  DOWN ignored                                   102 ms       1130 ms      11002 ms 
+peer-kept              alias   3      stable   DOWN ignored                                   DOWN applied after 1000 ms, UP after 11005 ms  never        never        n/a (never down)
+peer+local-advertised  alias   3      stable   DOWN applied after 1000 ms, UP after 11002 ms  DOWN ignored                                   40 ms        123 ms       11003 ms 
+peer+local-dialed      alias   3      stable   DOWN applied after 1000 ms, UP after 11002 ms  DOWN ignored                                   118 ms       112 ms       11001 ms 
+
+## an unreachable node's connections are closed with FIN
+rows                   contact hosts  refresh  event, advertised addr                         event, real addr                               kill other   kill control up event 
+direct                 node    3      stable   DOWN applied after 1000 ms, UP after 11001 ms                                                 3066 ms      3131 ms      11003 ms 
+peer-advertised        node    3      stable   DOWN applied after 1000 ms, UP after 11002 ms  DOWN ignored                                   3073 ms      3055 ms      11002 ms 
+peer-kept              node    3      stable   DOWN ignored                                   DOWN applied after 1001 ms, UP after 11003 ms  never        never        n/a (never down)
+peer+local-advertised  node    3      stable   DOWN applied after 1000 ms, UP after 11003 ms  DOWN ignored                                   3117 ms      3058 ms      11002 ms 
+peer+local-dialed      node    3      stable   DOWN applied after 1001 ms, UP after 11001 ms  DOWN ignored                                   3087 ms      3093 ms      11003 ms 
+direct                 alias   3      stable   DOWN applied after 1000 ms, UP after 11002 ms                                                 3094 ms      3121 ms      11000 ms 
+peer-advertised        alias   3      stable   DOWN applied after 1001 ms, UP after 11003 ms  DOWN ignored                                   3060 ms      3148 ms      11001 ms 
+peer-kept              alias   3      stable   DOWN ignored                                   DOWN applied after 1001 ms, UP after 11003 ms  never        never        n/a (never down)
+peer+local-advertised  alias   3      stable   DOWN applied after 1000 ms, UP after 11003 ms  DOWN ignored                                   3075 ms      3094 ms      11001 ms 
+peer+local-dialed      alias   3      stable   DOWN applied after 1001 ms, UP after 11005 ms  DOWN ignored                                   3110 ms      3130 ms      11001 ms 
+
+## DOWN event written on the control connection just before it is closed (control node killed, contact = node)
+rows peer-kept, event with the real address, RST:              marked down after 1001 ms
+rows peer-kept, event with the advertised address, RST:        marked down after never
+rows peer+local-advertised, event with the advertised address, FIN: marked down after 1002 ms
+
+## per-run detail
+== rows: direct, contact point: node, dead node closes with RST
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1001 ms, UP after 11003 ms
+   kill node 1 (not the control node), no event: marked down after 91 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11001 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after 59 ms
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=127.0.1.11 down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=127.0.1.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3775 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-advertised, contact point: node, dead node closes with RST
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1001 ms, UP after 11003 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 1114 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11003 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after 84 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.11 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=10.9.0.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 4081 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-kept, contact point: node, dead node closes with RST
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN ignored
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN applied after 1000 ms, UP after 11004 ms
+   kill node 1 (not the control node), no event: marked down after never
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after never
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=10.9.0.11 broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=10.9.0.12 up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3065 requests, 1 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-advertised, contact point: node, dead node closes with RST
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11004 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 36 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11003 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after 85 ms
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=127.0.1.11 down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=127.0.1.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3778 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-dialed, contact point: node, dead node closes with RST
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1001 ms, UP after 11003 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 58 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11002 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after 65 ms
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=127.0.1.11 down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=127.0.1.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3788 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: direct, contact point: alias, dead node closes with RST
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11002 ms
+   kill node 1 (not the control node), no event: marked down after 74 ms
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11004 ms
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after 156 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=127.0.1.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3797 requests, 1 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-advertised, contact point: alias, dead node closes with RST
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1001 ms, UP after 11002 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 102 ms
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11002 ms
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after 1130 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=10.9.0.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 4062 requests, 1 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-kept, contact point: alias, dead node closes with RST
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN ignored
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN applied after 1000 ms, UP after 11005 ms
+   kill node 1 (not the control node), no event: marked down after never
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after never
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=10.9.0.11 broadcast=<nil> up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=10.9.0.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3049 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-advertised, contact point: alias, dead node closes with RST
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11002 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 40 ms
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11003 ms
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after 123 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=127.0.1.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3768 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-dialed, contact point: alias, dead node closes with RST
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.10 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11002 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 118 ms
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.10 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11001 ms
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after 112 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=127.0.1.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3789 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: direct, contact point: node, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11001 ms
+   kill node 1 (not the control node), no event: marked down after 3066 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11003 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after 3131 ms
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=127.0.1.11 down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=127.0.1.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 5447 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-advertised, contact point: node, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11002 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 3073 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11002 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after 3055 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.11 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=10.9.0.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 5405 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-kept, contact point: node, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN ignored
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN applied after 1001 ms, UP after 11003 ms
+   kill node 1 (not the control node), no event: marked down after never
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after never
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=10.9.0.11 broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=10.9.0.12 up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3059 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-advertised, contact point: node, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11003 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 3117 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11002 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after 3058 ms
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=127.0.1.11 down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=127.0.1.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 5414 requests, 1 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-dialed, contact point: node, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1001 ms, UP after 11001 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 3087 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11003 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "": marked down after 3093 ms
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=127.0.1.11 down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=127.0.1.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 5415 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: direct, contact point: alias, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11002 ms
+   kill node 1 (not the control node), no event: marked down after 3094 ms
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11000 ms
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after 3121 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=127.0.1.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 5850 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-advertised, contact point: alias, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1001 ms, UP after 11003 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 3060 ms
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11001 ms
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after 3148 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=10.9.0.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 5914 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-kept, contact point: alias, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN ignored
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN applied after 1001 ms, UP after 11003 ms
+   kill node 1 (not the control node), no event: marked down after never
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after never
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=10.9.0.11 broadcast=<nil> up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=10.9.0.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3311 requests, 1 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-advertised, contact point: alias, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1000 ms, UP after 11003 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 3075 ms
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11001 ms
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after 3094 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=127.0.1.12 up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 5899 requests, 1 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-dialed, contact point: alias, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.10 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1001 ms, UP after 11005 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 3110 ms
+   ring: 10(connect=127.0.1.10 peer=<nil> broadcast=127.0.1.10 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11001 ms
+   kill node 0 (control node, contact 127.0.1.10), farewell event "": marked down after 3130 ms
+   after the control connection moved: 2 hosts removed or re-added [removed 127.0.1.10 new 127.0.1.11]
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=<nil> down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=127.0.1.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 5915 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer+local-advertised, contact point: node, dead node closes with FIN
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN applied after 1001 ms, UP after 11002 ms
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN ignored
+   kill node 1 (not the control node), no event: marked down after 3102 ms
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=127.0.1.11 up) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> down) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=<nil> up)
+   node 1 back, UP event with the advertised address: marked up after 11003 ms
+   kill node 0 (control node, contact 127.0.1.11), farewell event "advertised": marked down after 1002 ms
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=127.0.1.11 broadcast=127.0.1.11 down) 20(connect=127.0.1.12 peer=127.0.1.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=127.0.1.13 broadcast=127.0.1.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 4840 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-kept, contact point: node, dead node closes with RST
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN ignored
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN applied after 1001 ms, UP after 11002 ms
+   kill node 1 (not the control node), no event: marked down after never
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   kill node 0 (control node, contact 127.0.1.11), farewell event "advertised": marked down after never
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=10.9.0.11 broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=10.9.0.12 up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 3031 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+
+== rows: peer-kept, contact point: node, dead node closes with RST
+   ring after init: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   token-aware: 300 keyed queries served by 3 nodes, 0 keys served by more than one node, 0 failed
+   ring refresh (triggered by a topology event): 0 hosts removed or re-added []
+   STATUS_CHANGE with the advertised address 127.0.1.13: DOWN ignored
+   STATUS_CHANGE with the node's real address 10.9.0.13: DOWN applied after 1001 ms, UP after 11002 ms
+   kill node 1 (not the control node), no event: marked down after never
+   ring: 10(connect=127.0.1.11 peer=<nil> broadcast=10.9.0.11 up) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=<nil> up)
+   kill node 0 (control node, contact 127.0.1.11), farewell event "real": marked down after 1001 ms
+   after the control connection moved: 0 hosts removed or re-added []
+   ring: 10(connect=127.0.1.11 peer=10.9.0.11 broadcast=10.9.0.11 down) 20(connect=127.0.1.12 peer=10.9.0.12 broadcast=<nil> up) 30(connect=127.0.1.13 peer=10.9.0.13 broadcast=10.9.0.13 up)
+   with node 0 dead: 300 keyed queries served by 2 nodes, 0 failed
+   load during the kills: 2204 requests, 0 failed
+   topology statements gocql sent: ["SELECT * FROM system.local WHERE key='local'" "SELECT * FROM system.peers" "SELECT * FROM system.peers_v2" "SELECT schema_version FROM system.local WHERE key='local'"]
+

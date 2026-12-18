@@ -124,3 +124,19 @@ TEST(classifier_metadata_names) {
   CHECK(tableFromMetadata("app", "peers") == Table::None);
   CHECK(tableFromMetadata("system", "peers_v3") == Table::None);
 }
+
+TEST(classifier_restricted) {
+  // A WHERE clause right after the table name: a lookup by key.
+  CHECK(classifyStatement("SELECT * FROM system.peers WHERE peer = :address").restricted);
+  CHECK(classifyStatement("SELECT * FROM system.peers_v2 WHERE peer = :address and peer_port = :port").restricted);
+  CHECK(classifyStatement("select * from \"system\".\"peers_v2\"\n where peer = '10.0.0.1'").restricted);
+  CHECK(classifyStatement("SELECT * FROM system.local WHERE key='local'").restricted);
+  CHECK(classifyStatement("SELECT * FROM peers WHERE peer = ?").restricted);
+  CHECK(!classifyStatement("SELECT * FROM peers WHERE peer = ?").qualified);
+  CHECK(!classifyStatement("SELECT * FROM system.peers").restricted);
+  CHECK(!classifyStatement("SELECT * FROM system.peers_v2;").restricted);
+  CHECK(!classifyStatement("SELECT * FROM system.peers LIMIT 10").restricted);
+  CHECK(!classifyStatement("SELECT * FROM peers_v2").restricted);
+  CHECK(!classifyStatement("SELECT * FROM system.peers -- WHERE peer = 1").restricted);
+  CHECK(!classifyStatement("SELECT * FROM app.t WHERE peer = ?").restricted);
+}

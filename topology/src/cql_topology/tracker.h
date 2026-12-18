@@ -33,12 +33,29 @@ struct TrackerOptions {
   // Limit for decompressing v3/v4 bodies sent with the compression flag.
   size_t max_decompressed_size = 64u * 1024 * 1024;
   EventAddressMode event_addresses = EventAddressMode::Rewrite;
+  // For gocql connections: Advertise. See InternodeAddressMode. While it is in effect
+  // (address-per-node snapshot) events are rewritten regardless of event_addresses, and
+  // restricted reads of the peers tables are rejected (see RejectReason::PeerLookup). So a
+  // gocql connection is configured as {KeepOriginal, Advertise}: advertised internode
+  // columns and rewritten events with an address per node, kept columns and original
+  // events with any other map.
+  InternodeAddressMode internode_addresses = InternodeAddressMode::Keep;
 };
 
 enum class RequestAction : uint8_t {
   Ignore, // nothing to do with topology; the response need not be inspected
   Track,  // forward; the response on this stream must be given to onResponse()
-  Reject, // do not forward: the pending table is full
+  Reject, // do not forward; lastReject() says why
+};
+
+enum class RejectReason : uint8_t {
+  None,
+  PendingFull, // too many topology requests in flight on this connection
+  // A `SELECT ... FROM system.peers[_v2] WHERE ...` on a connection whose `peer` column is
+  // advertised. The client would be sending an advertised address back as the key, and
+  // Cassandra knows no such row. gocql never does this; Java does, so this usually means
+  // the mode was switched on for the wrong driver.
+  PeerLookup,
 };
 
 class ConnectionTracker {
@@ -66,6 +83,8 @@ public:
   // Header for a replaced body: same version, stream, opcode and flags, minus the
   // compression flag, with the new length.
   static FrameHeader outputHeader(const FrameHeader& h, const Buffer& new_body);
+  // Why the most recent onRequest() returned Reject.
+  RejectReason lastReject() const { return last_reject_; }
   // Drops the tracked request on `stream`, if any.
   void forget(int16_t stream) { pending_.erase(stream); }
 
@@ -99,6 +118,14 @@ private:
   std::unordered_map<int16_t, Pending> pending_;
   bool saw_peers_v2_ = false;
   bool saw_legacy_peers_ = false;
+  RejectReason last_reject_ = RejectReason::None;
+
+  // True if this connection's internode columns are advertised under `snapshot`.
+  bool advertisesInternode(const TopologySnapshot& snapshot) const {
+    return options_.internode_addresses == InternodeAddressMode::Advertise && snapshot.addressPerNode();
+  }
+  // True if a restricted read of a peers table must be refused on this connection.
+  bool refusesPeerLookup(const Classification& c) const;
 };
 
 } // namespace cql::topology

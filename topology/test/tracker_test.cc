@@ -1132,3 +1132,222 @@ TEST(per_node_snapshot_swap_between_maps) {
   CHECK(cellIs(x.out.rows[1][4], inet("192.0.2.12")));
   CHECK(cellIs(x.out.rows[1][5], int32(9042)));
 }
+
+// ---- InternodeAddressMode::Advertise: peer / broadcast_address for gocql connections ----
+
+namespace {
+
+TrackerOptions gocqlOptions() {
+  TrackerOptions o;
+  o.event_addresses = EventAddressMode::KeepOriginal;
+  o.internode_addresses = InternodeAddressMode::Advertise;
+  return o;
+}
+
+// A local row with every address column Cassandra 5 has.
+RowsSpec fullLocalRow(uint8_t n) {
+  RowsSpec in;
+  in.table = "local";
+  in.columns = {{"key", kVarchar},          {"broadcast_address", kInet}, {"broadcast_port", kInt},
+                {"host_id", kUuid},         {"listen_address", kInet},    {"listen_port", kInt},
+                {"rpc_address", kInet},     {"rpc_port", kInt}};
+  const std::string native = "10.1.0." + std::to_string(n), peer = "10.2.0." + std::to_string(n);
+  in.rows = {{text("local"), inet(peer.c_str()), int32(7000), uuid(n), inet(peer.c_str()), int32(7000),
+              inet(native.c_str()), int32(9042)}};
+  return in;
+}
+
+RowsSpec fullPeersV2(std::initializer_list<uint8_t> nodes) {
+  RowsSpec in;
+  in.table = "peers_v2";
+  in.columns = {{"peer", kInet},           {"peer_port", kInt},   {"host_id", kUuid}, {"native_address", kInet},
+                {"native_port", kInt},     {"preferred_ip", kInet}, {"preferred_port", kInt}};
+  for (uint8_t n : nodes) {
+    const std::string native = "10.1.0." + std::to_string(n), peer = "10.2.0." + std::to_string(n);
+    in.rows.push_back({inet(peer.c_str()), int32(7000), uuid(n), inet(native.c_str()), int32(9042),
+                       inet(peer.c_str()), int32(7000)});
+  }
+  return in;
+}
+
+} // namespace
+
+TEST(internode_advertise_peers) {
+  for (const uint8_t version : {uint8_t{3}, uint8_t{4}, uint8_t{5}}) {
+    auto state = makePerNodeState();
+    ConnectionTracker t(state, gocqlOptions());
+    Exchange x = query(t, "SELECT * FROM system.peers_v2", fullPeersV2({1, 3, 2}), version);
+    CHECK(x.outcome.action == Action::Replace);
+    CHECK_EQ(x.outcome.rows_dropped_hidden, 1u);
+    CHECK_EQ(x.outcome.cells_rewritten, 4u); // peer and native_address of two rows
+    CHECK_EQ(x.out.rows.size(), size_t{2});
+    // peer carries the address the client connects to, like native_address ...
+    CHECK(cellIs(x.out.rows[0][0], inet("192.0.2.11")));
+    CHECK(cellIs(x.out.rows[0][3], inet("192.0.2.11")));
+    CHECK(cellIs(x.out.rows[1][0], inet("192.0.2.12")));
+    CHECK(cellIs(x.out.rows[1][3], inet("192.0.2.12")));
+    // ... and nothing else moves: peer_port, host_id, preferred_ip, preferred_port.
+    CHECK(cellIs(x.out.rows[1][1], int32(7000)));
+    CHECK(cellIs(x.out.rows[1][2], uuid(2)));
+    CHECK(cellIs(x.out.rows[1][4], int32(9042)));
+    CHECK(cellIs(x.out.rows[1][5], inet("10.2.0.2")));
+    CHECK(cellIs(x.out.rows[1][6], int32(7000)));
+    // The directory still learns the real addresses.
+    CHECK(state->lookupInternode(ip("10.2.0.2")) == hid(2));
+    CHECK(state->lookupNative(ip("10.1.0.3"), 9042) == hid(3));
+
+    // The legacy table (gocql reads it for schema agreement) gets the same treatment.
+    x = query(t, "SELECT * FROM system.peers", legacyPeers({1, 2, 3}), version);
+    CHECK_EQ(x.out.rows.size(), size_t{2});
+    CHECK(cellIs(x.out.rows[0][0], inet("192.0.2.11")));
+    CHECK(cellIs(x.out.rows[0][2], inet("192.0.2.11")));
+    CHECK(cellIs(x.out.rows[1][0], inet("192.0.2.12")));
+    CHECK(!x.outcome.port_not_conveyed);
+  }
+}
+
+TEST(internode_advertise_local) {
+  auto state = makePerNodeState();
+  {
+    // broadcast_address becomes the bound node's advertised address, the same value its
+    // peer column has on every other connection. listen_address is not touched.
+    ConnectionTracker t(state, gocqlOptions());
+    const Exchange x = query(t, "SELECT * FROM system.local WHERE key='local'", fullLocalRow(2));
+    CHECK(x.outcome.action == Action::Replace);
+    CHECK(!x.outcome.local_unmapped);
+    CHECK(cellIs(x.out.rows[0][1], inet("192.0.2.12")));
+    CHECK(cellIs(x.out.rows[0][2], int32(7000)));
+    CHECK(cellIs(x.out.rows[0][4], inet("10.2.0.2")));
+    CHECK(cellIs(x.out.rows[0][6], inet("192.0.2.12")));
+    CHECK(cellIs(x.out.rows[0][7], int32(9042)));
+    CHECK(state->lookupInternode(ip("10.2.0.2")) == hid(2));
+  }
+  {
+    // A node that is not in the map: the contact address in both columns.
+    ConnectionTracker t(state, gocqlOptions());
+    const Exchange x = query(t, "SELECT * FROM system.local", fullLocalRow(3));
+    CHECK(x.outcome.local_unmapped);
+    CHECK(cellIs(x.out.rows[0][1], inet("192.0.2.10")));
+    CHECK(cellIs(x.out.rows[0][6], inet("192.0.2.10")));
+  }
+  {
+    // Default options on the same state: untouched internode columns.
+    ConnectionTracker t(state);
+    const Exchange x = query(t, "SELECT * FROM system.local", fullLocalRow(2));
+    CHECK(cellIs(x.out.rows[0][1], inet("10.2.0.2")));
+    CHECK(cellIs(x.out.rows[0][6], inet("192.0.2.12")));
+  }
+}
+
+TEST(internode_advertise_rows_without_host_id) {
+  // Rows are still attributed by their real addresses before anything is rewritten.
+  auto state = makePerNodeState();
+  learnAll(state);
+  ConnectionTracker t(state, gocqlOptions());
+  RowsSpec in;
+  in.table = "peers";
+  in.columns = {{"peer", kInet}, {"schema_version", kUuid}};
+  in.rows = {{inet("10.2.0.1"), uuid(0xaa)}, {inet("10.2.0.3"), uuid(0xaa)}, {inet("10.2.0.2"), uuid(0xaa)}};
+  const Exchange x = query(t, "SELECT peer, schema_version FROM system.peers", in);
+  CHECK_EQ(x.outcome.rows_dropped_hidden, 1u);
+  CHECK_EQ(x.out.rows.size(), size_t{2});
+  CHECK(cellIs(x.out.rows[0][0], inet("192.0.2.11")));
+  CHECK(cellIs(x.out.rows[1][0], inet("192.0.2.12")));
+  CHECK(!x.outcome.port_not_conveyed);
+}
+
+TEST(internode_advertise_events) {
+  auto state = makePerNodeState();
+  learnAll(state);
+  // A gocql connection is configured {KeepOriginal, Advertise}. With an address per node the
+  // internode columns are advertised, so events are rewritten to match them.
+  ConnectionTracker t(state, gocqlOptions());
+  EventResult r = sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.2", 9042);
+  CHECK(r.outcome.action == Action::Replace);
+  CHECK(IpAddress::fromBytes(r.event.node.address) == ip("192.0.2.12"));
+  CHECK_EQ(r.event.node.port, 9042);
+  r = sendEvent(t, "STATUS_CHANGE", "UP", "10.1.0.1", 9042);
+  CHECK(IpAddress::fromBytes(r.event.node.address) == ip("192.0.2.11"));
+  CHECK(sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.3", 9042).outcome.action == Action::Drop);
+}
+
+TEST(internode_advertise_needs_address_per_node) {
+  // Port-per-node: one address for every node. Advertising it in `peer` would give every
+  // host the same key, so the mode is not in effect: columns kept, events original.
+  auto state = makeState();
+  learnAll(state);
+  ConnectionTracker t(state, gocqlOptions());
+  Exchange x = query(t, "SELECT * FROM system.peers_v2", fullPeersV2({1, 2}));
+  CHECK(cellIs(x.out.rows[0][0], inet("10.2.0.1")));
+  CHECK(cellIs(x.out.rows[0][3], inet("192.0.2.10")));
+  CHECK(cellIs(x.out.rows[0][4], int32(19001)));
+  x = query(t, "SELECT * FROM system.local", fullLocalRow(2));
+  CHECK(cellIs(x.out.rows[0][1], inet("10.2.0.2")));
+  CHECK(sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.1", 9042).outcome.action == Action::Pass);
+  // Restricted peers reads are not refused either.
+  CHECK(t.onRequest(header(4, Opcode::Query, 9, false),
+                    queryBody("SELECT * FROM system.peers WHERE peer = '10.2.0.1'", 4)) == RequestAction::Track);
+
+  // The snapshot changes to address-per-node: from the next result on the mode applies.
+  state->setSnapshot(makePerNodeState()->snapshot());
+  x = query(t, "SELECT * FROM system.peers_v2", fullPeersV2({1, 2}));
+  CHECK(cellIs(x.out.rows[0][0], inet("192.0.2.11")));
+  CHECK(sendEvent(t, "STATUS_CHANGE", "DOWN", "10.1.0.1", 9042).outcome.action == Action::Replace);
+}
+
+TEST(internode_advertise_refuses_peer_lookups) {
+  auto state = makePerNodeState();
+  ConnectionTracker gocql(state, gocqlOptions()), other(state);
+  const char* lookup_v2 = "SELECT * FROM system.peers_v2 WHERE peer = :address and peer_port = :port";
+  const char* lookup = "SELECT * FROM system.peers WHERE peer = :address";
+  // What Java's refreshNode sends. On a connection with advertised peers the value in it
+  // would be an advertised address, which Cassandra has no row for: refused, with a reason.
+  CHECK(gocql.lastReject() == RejectReason::None);
+  CHECK(gocql.onRequest(header(4, Opcode::Query, 1, false), queryBody(lookup_v2, 4)) == RequestAction::Reject);
+  CHECK(gocql.lastReject() == RejectReason::PeerLookup);
+  CHECK(gocql.onRequest(header(4, Opcode::Query, 2, false), queryBody(lookup, 4)) == RequestAction::Reject);
+  CHECK(gocql.onRequest(header(4, Opcode::Prepare, 3, false), prepareBody(lookup, 4)) == RequestAction::Reject);
+  CHECK_EQ(gocql.pendingCount(), size_t{0});
+  // What gocql does send is not affected: full reads, and system.local by its key.
+  CHECK(gocql.onRequest(header(4, Opcode::Query, 4, false), queryBody("SELECT * FROM system.peers_v2", 4)) ==
+        RequestAction::Track);
+  CHECK(gocql.onRequest(header(4, Opcode::Query, 5, false), queryBody("SELECT * FROM system.peers", 4)) ==
+        RequestAction::Track);
+  CHECK(gocql.onRequest(header(4, Opcode::Query, 6, false),
+                        queryBody("SELECT * FROM system.local WHERE key='local'", 4)) == RequestAction::Track);
+  // A bare table name may be a user table: let through.
+  CHECK(gocql.onRequest(header(4, Opcode::Query, 7, false), queryBody("SELECT * FROM peers WHERE peer = ?", 4)) ==
+        RequestAction::Track);
+
+  // With the default mode the lookup works as before: `peer` was never rewritten, so the
+  // value the client sends is the one Cassandra knows.
+  CHECK(other.onRequest(header(4, Opcode::Query, 1, false), queryBody(lookup_v2, 4)) == RequestAction::Track);
+  Buffer new_body;
+  Outcome o = other.onResponse(header(4, Opcode::Result, 1, true), rowsMessage(fullPeersV2({2}), 4), new_body);
+  CHECK(o.action == Action::Replace);
+  Out out;
+  parseRows(header(4, Opcode::Result, 1, true), new_body, out);
+  CHECK(cellIs(out.rows[0][0], inet("10.2.0.2")));
+  CHECK(cellIs(out.rows[0][3], inet("192.0.2.12")));
+
+  // A lookup prepared on a default-mode connection cannot be executed on a gocql one.
+  const Buffer id(16, 0x61);
+  CHECK(other.onRequest(header(4, Opcode::Prepare, 2, false), prepareBody(lookup_v2, 4)) == RequestAction::Track);
+  o = other.onResponse(header(4, Opcode::Result, 2, true), preparedMessage(id, fullPeersV2({}), 4), new_body);
+  CHECK(o.table == Table::PeersV2);
+  CHECK(other.onRequest(header(4, Opcode::Execute, 3, false), executeBody(id, 4)) == RequestAction::Track);
+  CHECK(gocql.onRequest(header(4, Opcode::Execute, 8, false), executeBody(id, 4)) == RequestAction::Reject);
+  CHECK(gocql.lastReject() == RejectReason::PeerLookup);
+}
+
+TEST(tracker_reject_reason_pending_full) {
+  auto state = makeState();
+  TrackerOptions options;
+  options.max_pending = 1;
+  ConnectionTracker t(state, options);
+  const Buffer q = queryBody("SELECT * FROM system.peers_v2", 4);
+  CHECK(t.onRequest(header(4, Opcode::Query, 1, false), q) == RequestAction::Track);
+  CHECK(t.lastReject() == RejectReason::None);
+  CHECK(t.onRequest(header(4, Opcode::Query, 2, false), q) == RequestAction::Reject);
+  CHECK(t.lastReject() == RejectReason::PendingFull);
+}

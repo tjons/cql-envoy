@@ -43,6 +43,17 @@ bool ConnectionTracker::plainBody(const FrameHeader& h, Bytes body, Buffer& scra
   return true;
 }
 
+bool ConnectionTracker::refusesPeerLookup(const Classification& c) const {
+  // A bare `peers` may be a user table; only a statement that names the keyspace (or a
+  // prepared one, whose result metadata did) is refused.
+  if (!c.restricted || !c.qualified || c.table == Table::Local || c.table == Table::None ||
+      options_.internode_addresses != InternodeAddressMode::Advertise) {
+    return false;
+  }
+  const std::shared_ptr<const TopologySnapshot> snapshot = state_->snapshot();
+  return snapshot && advertisesInternode(*snapshot);
+}
+
 RequestAction ConnectionTracker::track(int16_t stream, Pending pending) {
   const auto it = pending_.find(stream);
   if (it != pending_.end()) {
@@ -50,6 +61,7 @@ RequestAction ConnectionTracker::track(int16_t stream, Pending pending) {
     return RequestAction::Track;
   }
   if (pending_.size() >= options_.max_pending) {
+    last_reject_ = RejectReason::PendingFull;
     return RequestAction::Reject;
   }
   pending_.emplace(stream, std::move(pending));
@@ -83,6 +95,10 @@ RequestAction ConnectionTracker::onRequest(const FrameHeader& h, Bytes body) {
     if (!c) {
       return RequestAction::Ignore;
     }
+    if (refusesPeerLookup(c)) {
+      last_reject_ = RejectReason::PeerLookup;
+      return RequestAction::Reject;
+    }
     return track(h.stream, {h.is(Opcode::Query) ? Kind::Query : Kind::Prepare, c, nullptr});
   }
   if (h.is(Opcode::Execute)) {
@@ -107,7 +123,12 @@ RequestAction ConnectionTracker::onRequest(const FrameHeader& h, Bytes body) {
     if (!prepared) {
       return RequestAction::Ignore;
     }
-    return track(h.stream, {Kind::Execute, {prepared->table, true}, std::move(prepared)});
+    const Classification c{prepared->table, true, prepared->restricted};
+    if (refusesPeerLookup(c)) {
+      last_reject_ = RejectReason::PeerLookup;
+      return RequestAction::Reject;
+    }
+    return track(h.stream, {Kind::Execute, c, std::move(prepared)});
   }
   return RequestAction::Ignore;
 }
@@ -187,6 +208,7 @@ Outcome ConnectionTracker::onPrepared(const Pending& pending, const Result& resu
       statement.columns.push_back({std::string(c.name), c.type.id});
     }
   }
+  statement.restricted = pending.classification.restricted;
   const Table table = statement.table;
   if (!state_->registerPrepared(result.prepared.id, std::move(statement))) {
     return failed("too many prepared topology statements");
@@ -234,7 +256,7 @@ Outcome ConnectionTracker::onRows(const FrameHeader& out_header, const Pending& 
   if (!snapshot) {
     return failed("no topology snapshot");
   }
-  RowsContext ctx{*snapshot, *state_, local_host_id_};
+  RowsContext ctx{*snapshot, *state_, local_host_id_, options_.internode_addresses};
   Outcome o;
   Buffer row_data;
   int32_t row_count = 0;
@@ -270,7 +292,11 @@ Outcome ConnectionTracker::onEvent(const FrameHeader& h, Bytes body, Buffer& new
     return failed("no topology snapshot");
   }
   Inet node;
-  Outcome o = rewriteNodeEvent(event, *snapshot, *state_, options_.event_addresses, node);
+  // Advertised internode columns and original event addresses cannot go together: the
+  // client would be handed an address none of its hosts is keyed by.
+  const EventAddressMode mode =
+      advertisesInternode(*snapshot) ? EventAddressMode::Rewrite : options_.event_addresses;
+  Outcome o = rewriteNodeEvent(event, *snapshot, *state_, mode, node);
   if (o.action != Action::Replace) {
     return o;
   }
