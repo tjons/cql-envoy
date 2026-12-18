@@ -475,6 +475,31 @@ measured** against a direct driver connection on the same network:
 | Driver failover time (node kill) | Same as direct ± 10% |
 | Token-aware hit rate (mirrored) | Same as direct |
 
+**First measurement (2026-12-18; optimised binary, build VM,
+`bench/results/2026-12-18-vm-bench-opt/`).** cassandra-stress, protocol v4, 32
+threads, 5 interleaved direct/proxied pairs per configuration. Added latency is
+the median of pairs.
+
+| Configuration | Op | Added p50 | Added p99 | Throughput vs direct |
+|---|---|---|---|---|
+| Envoy hop only (`tcp_proxy`) | read | +0.29 ms | +0.59 ms | -8.7% |
+| | write | +0.17 ms | -0.21 ms | -8.1% |
+| `cql_proxy`, pass-through | read | +0.29 ms | +0.62 ms | -10.5% |
+| | write | +0.22 ms | -0.14 ms | -6.8% |
+| `cql_proxy`, mirrored | read | +0.33 ms | +0.16 ms | -10.0% |
+| | write | +0.22 ms | -1.14 ms | -7.0% |
+
+- p99 is within the 1 ms budget everywhere. p50 is at or over the 0.2 ms budget
+  in most cases, **including the bare hop**, so the overrun is the cost of an
+  extra hop on this machine, not of the filter: the filter adds at most about
+  0.05 ms over the bare hop, inside the noise (direct runs differ by 0.06 to
+  0.3 ms at p50).
+- Soft numbers: one 8-vCPU host runs three Cassandra nodes, the load generator
+  and the proxy; the load is closed-loop; no real network. A valid test of the
+  budget needs the proxy on its own cores, an open-loop load, and v5.
+- Not measured yet: v5, compression, TLS, the request log switched on, and the
+  build with observability (this binary predates it).
+
 Design choices that serve the budget:
 - Mirrored mode keeps token awareness (avoiding the coordinator hop, which costs
   more than the proxy hop).

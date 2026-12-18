@@ -1,0 +1,13 @@
+19:00:58 START testbed-up
+19:04:35 END   testbed-up rc=0 secs=217
+19:04:35 START testbed-init
+19:04:39 END   testbed-init rc=0 secs=4
+19:04:39 START bench-nofilter
+19:14:50 END   bench-nofilter rc=1 secs=611
+19:14:50 START bench-pass
+19:24:01 END   bench-pass rc=1 secs=551
+19:24:01 START bench-mirrored
+19:35:04 END   bench-mirrored rc=1 secs=663
+19:35:04 START testbed-stop
+19:35:30 END   testbed-stop rc=0 secs=26
+19:35:30 ALL DONE
