@@ -497,8 +497,9 @@ the median of pairs.
 - Soft numbers: one 8-vCPU host runs three Cassandra nodes, the load generator
   and the proxy; the load is closed-loop; no real network. A valid test of the
   budget needs the proxy on its own cores, an open-loop load, and v5.
-- Not measured yet: v5, compression, TLS, the request log switched on, and the
-  build with observability (this binary predates it).
+- The binary includes the observability work (request records, histograms),
+  with no access logger configured.
+- Not measured yet: v5, compression, TLS, and the request log switched on.
 
 Design choices that serve the budget:
 - Mirrored mode keeps token awareness (avoiding the coordinator hop, which costs
