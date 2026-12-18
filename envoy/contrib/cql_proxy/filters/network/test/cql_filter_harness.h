@@ -2,12 +2,14 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "envoy/access_log/access_log.h"
+#include "envoy/common/platform.h"
 #include "envoy/common/time.h"
 
 #include "source/common/buffer/buffer_impl.h"
@@ -21,6 +23,7 @@
 
 #include "contrib/cql_proxy/filters/network/source/cql_access_log.h"
 #include "contrib/cql_proxy/filters/network/source/cql_filter.h"
+#include "contrib/cql_proxy/filters/network/source/cql_node_events.h"
 #include "contrib/cql_proxy/filters/network/test/cql_test_utils.h"
 #include "gmock/gmock.h"
 #include "gtest/gtest.h"
@@ -89,6 +92,22 @@ struct HarnessOptions {
   bool log_errors_only_{false};
   std::chrono::microseconds log_min_duration_{0};
   uint32_t log_sample_one_in_{0};
+  // The connections can be told about node changes, see FilterHarness::nodeChanges().
+  bool node_events_{false};
+  // Not empty: route by the address the client connected to, with this envoy.lb key.
+  std::string lb_metadata_key_;
+  bool reset_until_upstream_responds_{false};
+};
+
+/**
+ * One hub for the test's one thread.
+ */
+class TestNodeEventSource : public NodeEventSource {
+public:
+  // NodeEventSource
+  NodeEventHub* hub() override { return &hub_; }
+
+  NodeEventHub hub_;
 };
 
 /**
@@ -98,7 +117,8 @@ struct HarnessOptions {
 class ConfigHolder {
 public:
   explicit ConfigHolder(const SessionOptions& session_options = {})
-      : ConfigHolder(HarnessOptions{session_options, "", false, std::chrono::microseconds(0), 0}) {}
+      : ConfigHolder(HarnessOptions{session_options, "", false, std::chrono::microseconds(0), 0,
+                                    false, "", false}) {}
   explicit ConfigHolder(const HarnessOptions& harness_options) {
     CqlFilterConfig::Options options;
     options.stat_prefix_ = "cql.test";
@@ -112,6 +132,11 @@ public:
     options.log_errors_only_ = harness_options.log_errors_only_;
     options.log_min_duration_ = harness_options.log_min_duration_;
     options.log_sample_one_in_ = harness_options.log_sample_one_in_;
+    if (harness_options.node_events_) {
+      options.node_events_ = node_events_;
+    }
+    options.lb_metadata_key_ = harness_options.lb_metadata_key_;
+    options.reset_until_upstream_responds_ = harness_options.reset_until_upstream_responds_;
     config_ = std::make_shared<CqlFilterConfig>(options, *store_.rootScope(), time_);
   }
 
@@ -129,6 +154,7 @@ public:
 
   Stats::TestUtil::TestStore store_;
   FakeTimeSource time_;
+  std::shared_ptr<TestNodeEventSource> node_events_{std::make_shared<TestNodeEventSource>()};
   std::shared_ptr<CapturingAccessLog> log_;
   CqlFilterConfigSharedPtr config_;
 
@@ -150,9 +176,10 @@ public:
       : own_config_(std::make_unique<ConfigHolder>(session_options)), config_(*own_config_) {
     initialize(own_config_->config_, local_address, local_port);
   }
-  explicit FilterHarness(const HarnessOptions& harness_options)
+  explicit FilterHarness(const HarnessOptions& harness_options,
+                         const std::string& local_address = "", uint32_t local_port = 0)
       : own_config_(std::make_unique<ConfigHolder>(harness_options)), config_(*own_config_) {
-    initialize(own_config_->config_, "", 0);
+    initialize(own_config_->config_, local_address, local_port);
   }
   // A connection of an existing configuration.
   explicit FilterHarness(ConfigHolder& shared) : config_(shared) {
@@ -161,6 +188,17 @@ public:
 
   void advanceTime(std::chrono::microseconds by) { config_.advanceTime(by); }
   std::vector<std::string>& logLines() { return config_.logLines(); }
+  // Nodes came, went, failed or recovered: every connection of the configuration whose client
+  // has sent REGISTER is told, as the watcher of the cluster does on each worker.
+  void nodeChanges(const std::vector<NodeChange>& changes) {
+    config_.node_events_->hub_.deliver(changes);
+  }
+  // The value the filter set for the load balancer under envoy.lb; empty if none.
+  std::string lbMetadata(const std::string& key) {
+    const auto& fields = metadata_["envoy.lb"].fields();
+    const auto it = fields.find(key);
+    return it == fields.end() ? "" : it->second.string_value();
+  }
   // The peer closes the connection.
   void closeConnection() {
     read_callbacks_.connection_.raiseEvent(Network::ConnectionEvent::RemoteClose);
@@ -268,6 +306,17 @@ public:
   // How often the filter closed the connection, and the reason it gave.
   uint64_t closes_{0};
   std::string termination_details_;
+  // What the filter set the client's socket to, in order: true for "close with a reset"
+  // (SO_LINGER on with a timeout of 0), false for an orderly close.
+  std::vector<bool>& resetOnClose() { return reset_on_close_; }
+  // Whether the filter's last close of the connection asked for a reset.
+  bool closedWithReset() const {
+    return last_close_type_ == Network::ConnectionCloseType::AbortReset;
+  }
+  std::vector<bool> reset_on_close_;
+  Network::ConnectionCloseType last_close_type_{Network::ConnectionCloseType::FlushWrite};
+  // What the filter answered to the new connection.
+  Network::FilterStatus new_connection_status_{Network::FilterStatus::Continue};
   std::map<std::string, Protobuf::Struct> metadata_;
 
 private:
@@ -294,10 +343,20 @@ private:
         }));
     // Closing raises the close event, as a real connection does.
     ON_CALL(read_callbacks_.connection_, close(testing::_))
-        .WillByDefault(testing::Invoke([this](Network::ConnectionCloseType) {
+        .WillByDefault(testing::Invoke([this](Network::ConnectionCloseType type) {
           closes_++;
+          last_close_type_ = type;
           read_callbacks_.connection_.raiseEvent(Network::ConnectionEvent::LocalClose);
         }));
+    ON_CALL(read_callbacks_.connection_, setSocketOption(testing::_, testing::_))
+        .WillByDefault(
+            testing::Invoke([this](Network::SocketOptionName, absl::Span<uint8_t> value) {
+              struct linger linger;
+              EXPECT_EQ(sizeof(linger), value.size());
+              memcpy(&linger, value.data(), sizeof(linger)); // NOLINT(safe-memcpy)
+              reset_on_close_.push_back(linger.l_onoff != 0 && linger.l_linger == 0);
+              return true;
+            }));
     ON_CALL(read_callbacks_.connection_.stream_info_, setDynamicMetadata(testing::_, testing::_))
         .WillByDefault(
             testing::Invoke([this](const std::string& name, const Protobuf::Struct& value) {
@@ -306,7 +365,10 @@ private:
     ON_CALL(read_callbacks_.connection_.stream_info_, setConnectionTerminationDetails(testing::_))
         .WillByDefault(testing::Invoke(
             [this](absl::string_view details) { termination_details_ = std::string(details); }));
-    EXPECT_EQ(Network::FilterStatus::Continue, filter_->onNewConnection());
+    new_connection_status_ = filter_->onNewConnection();
+    if (config->lbMetadataKey().empty()) {
+      EXPECT_EQ(Network::FilterStatus::Continue, new_connection_status_);
+    }
   }
 };
 

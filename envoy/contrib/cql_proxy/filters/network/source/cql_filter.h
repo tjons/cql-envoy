@@ -16,6 +16,7 @@
 
 #include "source/common/common/logger.h"
 
+#include "contrib/cql_proxy/filters/network/source/cql_node_events.h"
 #include "contrib/cql_proxy/filters/network/source/cql_session.h"
 
 namespace Envoy {
@@ -33,22 +34,35 @@ namespace CqlProxy {
   COUNTER(compression_none)                                                                        \
   COUNTER(compression_snappy)                                                                      \
   COUNTER(cx_total)                                                                                \
+  COUNTER(cx_unknown_local_address)                                                                \
   COUNTER(decoder_error)                                                                           \
   COUNTER(decoder_error_request)                                                                   \
   COUNTER(decoder_error_response)                                                                  \
+  COUNTER(driver_gocql)                                                                            \
+  COUNTER(driver_java)                                                                             \
+  COUNTER(driver_nodejs)                                                                           \
+  COUNTER(driver_other)                                                                            \
+  COUNTER(driver_python)                                                                           \
   COUNTER(error_bad_credentials)                                                                   \
   COUNTER(error_code_already_exists)                                                               \
+  COUNTER(error_code_bad_credentials)                                                              \
   COUNTER(error_code_cas_write_unknown)                                                            \
   COUNTER(error_code_cdc_write_failure)                                                            \
   COUNTER(error_code_config_error)                                                                 \
   COUNTER(error_code_function_failure)                                                             \
   COUNTER(error_code_invalid)                                                                      \
   COUNTER(error_code_is_bootstrapping)                                                             \
+  COUNTER(error_code_other)                                                                        \
   COUNTER(error_code_overloaded)                                                                   \
+  COUNTER(error_code_protocol_error)                                                               \
   COUNTER(error_code_read_failure)                                                                 \
   COUNTER(error_code_read_timeout)                                                                 \
+  COUNTER(error_code_server_error)                                                                 \
+  COUNTER(error_code_syntax_error)                                                                 \
   COUNTER(error_code_truncate_error)                                                               \
+  COUNTER(error_code_unauthorized)                                                                 \
   COUNTER(error_code_unavailable)                                                                  \
+  COUNTER(error_code_unprepared)                                                                   \
   COUNTER(error_code_write_failure)                                                                \
   COUNTER(error_code_write_timeout)                                                                \
   COUNTER(error_failure)                                                                           \
@@ -102,9 +116,15 @@ namespace CqlProxy {
   COUNTER(result_void)                                                                             \
   COUNTER(topology_events_dropped)                                                                 \
   COUNTER(topology_events_rewritten)                                                               \
+  COUNTER(topology_events_suppressed)                                                              \
+  COUNTER(topology_events_synthesized)                                                             \
+  COUNTER(topology_events_synthesized_redundant)                                                   \
+  COUNTER(topology_events_unaddressable)                                                           \
+  COUNTER(topology_internode_advertised)                                                           \
   COUNTER(topology_legacy_peers_only)                                                              \
   COUNTER(topology_legacy_peers_unreachable)                                                       \
   COUNTER(topology_local_unmapped)                                                                 \
+  COUNTER(topology_peer_lookups_refused)                                                           \
   COUNTER(topology_port_not_conveyed)                                                              \
   COUNTER(topology_request_overflow)                                                               \
   COUNTER(topology_results_rewritten)                                                              \
@@ -116,6 +136,7 @@ namespace CqlProxy {
   GAUGE(cx_active_v3, Accumulate)                                                                  \
   GAUGE(cx_active_v4, Accumulate)                                                                  \
   GAUGE(cx_active_v5, Accumulate)                                                                  \
+  GAUGE(cx_handshaking, Accumulate)                                                                \
   GAUGE(request_active, Accumulate)                                                                \
   HISTOGRAM(request_frames_per_segment, Unspecified)                                               \
   HISTOGRAM(request_auth_response_time, Microseconds)                                              \
@@ -164,6 +185,19 @@ public:
     std::chrono::microseconds log_min_duration_{0};
     // Only every n-th of the requests left, per connection. 0 and 1: all of them.
     uint32_t log_sample_one_in_{0};
+    // Where connections whose client has sent REGISTER hear about node changes. Null: nowhere.
+    // It also keeps whatever owns the topology state alive.
+    std::shared_ptr<NodeEventSource> node_events_;
+    // Not empty: route by the address the client connected to. A connection to a node's
+    // advertised endpoint gets dynamic metadata envoy.lb {<this key>: <host_id>} for tcp_proxy
+    // and the load balancer; one to an address that is neither a node's nor the contact
+    // endpoint is closed.
+    std::string lb_metadata_key_;
+    // Until the server's first byte has passed, the client's socket is set to close with a
+    // TCP reset (SO_LINGER 0). When tcp_proxy then closes the connection because it has no
+    // healthy node to connect to, or could not connect, the client sees what a dead node
+    // looks like when connected directly, not an orderly close in the middle of a handshake.
+    bool reset_until_upstream_responds_{false};
   };
 
   CqlFilterConfig(const Options& options, Stats::Scope& scope, TimeSource& time_source);
@@ -181,6 +215,12 @@ public:
   bool logErrorsOnly() const { return log_errors_only_; }
   std::chrono::microseconds logMinDuration() const { return log_min_duration_; }
   uint32_t logSampleOneIn() const { return log_sample_one_in_; }
+  // The hub of the calling thread; null if no node events are sent.
+  NodeEventHub* nodeEventHub() const {
+    return node_events_ != nullptr ? node_events_->hub() : nullptr;
+  }
+  const std::string& lbMetadataKey() const { return lb_metadata_key_; }
+  bool resetUntilUpstreamResponds() const { return reset_until_upstream_responds_; }
 
 private:
   static CqlProxyStats generateStats(const std::string& prefix, Stats::Scope& scope) {
@@ -196,6 +236,9 @@ private:
   const bool log_errors_only_;
   const std::chrono::microseconds log_min_duration_;
   const uint32_t log_sample_one_in_;
+  const std::shared_ptr<NodeEventSource> node_events_;
+  const std::string lb_metadata_key_;
+  const bool reset_until_upstream_responds_;
 };
 
 using CqlFilterConfigSharedPtr = std::shared_ptr<CqlFilterConfig>;
@@ -210,6 +253,9 @@ using CqlFilterConfigSharedPtr = std::shared_ptr<CqlFilterConfig>;
  * the stream again from the decoded frames, injects that into the rest of the filter chain and
  * returns StopIteration.
  *
+ * A client that has sent REGISTER is told by the filter itself when a node fails, recovers, comes
+ * or goes (see TopologyWatcher), with an EVENT frame put between two frames of the server.
+ *
  * With topology rewriting (mirrored mode) the response direction is owned only while it has to
  * be: from a request that reads system.local, system.peers or system.peers_v2 until its result,
  * and for good once the client has sent REGISTER. Requests are never owned for it.
@@ -223,6 +269,7 @@ using CqlFilterConfigSharedPtr = std::shared_ptr<CqlFilterConfig>;
 class CqlFilter : public Network::Filter,
                   public Network::ConnectionCallbacks,
                   public SessionCallbacks,
+                  public NodeEventSubscriber,
                   Logger::Loggable<Logger::Id::filter> {
 public:
   explicit CqlFilter(CqlFilterConfigSharedPtr config);
@@ -258,8 +305,17 @@ public:
   void onResponseUnmatched(const cql::FrameHeader& header) override;
   void onTopologyOutcome(const cql::FrameHeader& header,
                          const cql::topology::Outcome& outcome) override;
+  void onServerEventSuppressed(const cql::FrameHeader& header) override;
+  void onInternodeAddressMode(bool advertised) override;
+  void onPeerLookupRefused(const cql::FrameHeader& header) override;
   void onStatementAnalyzed(const cql::FrameHeader& request,
                            const cql::analyzer::Analysis& analysis) override;
+
+  // NodeEventSubscriber
+  // Called on the connection's thread, outside any filter callback, when nodes came, went,
+  // failed or recovered. Clients that registered for such events are sent one, at the next
+  // frame boundary of the server's stream.
+  void onNodeChanges(const std::vector<NodeChange>& changes) override;
 
   // Used by tests.
   const ConnectionState& connectionState() const { return session_.state(); }
@@ -273,6 +329,10 @@ private:
   bool decode(cql::Direction direction, const Buffer::Instance& data);
   // Closes the connection after the session has failed.
   void onSessionFailure();
+  // Makes a close of the client's socket abortive (a TCP reset) or orderly again.
+  void setResetOnClose(bool reset);
+  // For a configuration that routes by the address the client connected to.
+  Network::FilterStatus routeByLocalAddress();
   // Tells the session which node tcp_proxy connected to, once that is known.
   void resolveUpstream();
   // Sends what the session wrote for the server to the filters after this one.
@@ -283,8 +343,11 @@ private:
   void takeTime();
   // Brings the gauge of requests in flight up to date.
   void syncRequestsActive();
-  // The latency histograms of a request opcode; null for an opcode without its own.
+  // The latency histograms of a request opcode. Every request opcode the codec accepts has its
+  // own, so they add up to the one over all requests; null for anything else.
   Stats::Histogram* requestTimeHistogram(uint8_t opcode, bool upstream);
+  // Takes the connection out of the cx_handshaking gauge, if it is in it.
+  void endHandshake();
   bool shouldLog(const RequestRecord& record);
   // Publishes what is known about the connection as dynamic metadata, for tcp_proxy's access
   // log (and any other filter's) to pick up.
@@ -311,6 +374,14 @@ private:
   uint64_t requests_failed_{0};
   // Set when the session failed. The connection is being closed and nothing more is forwarded.
   bool failed_{false};
+  // The hub this connection has subscribed to, once its client has sent REGISTER.
+  NodeEventHub* subscribed_hub_{};
+  // The client's socket is set to close with a reset.
+  bool reset_on_close_{false};
+  bool internode_advertised_counted_{false};
+  // Counted in the cx_handshaking gauge: the server has not accepted a STARTUP yet.
+  bool handshaking_{false};
+  bool driver_counted_{false};
 };
 
 } // namespace CqlProxy

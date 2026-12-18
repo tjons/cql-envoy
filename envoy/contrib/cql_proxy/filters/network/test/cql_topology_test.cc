@@ -376,28 +376,46 @@ TEST(CqlTopologyTest, EventAddressesFollowTheConfigurationThenTheDriver) {
               eventAddressModeForDriver("DataStax Python Driver"));
   EXPECT_TRUE(cql::topology::EventAddressMode::Rewrite == eventAddressModeForDriver(""));
 
+  EXPECT_TRUE(cql::topology::InternodeAddressMode::Advertise ==
+              internodeAddressModeForDriver("github.com/apache/cassandra-gocql-driver"));
+  EXPECT_TRUE(cql::topology::InternodeAddressMode::Keep ==
+              internodeAddressModeForDriver("Apache Cassandra Java Driver"));
+  EXPECT_TRUE(cql::topology::InternodeAddressMode::Keep == internodeAddressModeForDriver(""));
+
   struct Case {
     const char* driver_;
-    // 0: by driver, 1: rewrite, 2: keep.
+    // Events. 0: by driver, 1: rewrite, 2: keep.
     int configured_;
+    // Internode address columns. 0: by driver, 1: keep, 2: advertise.
+    int internode_;
     bool rewritten_;
   };
   const Case cases[] = {
-      {"github.com/apache/cassandra-gocql-driver", 0, false},
-      {"Apache Cassandra Java Driver", 0, true},
-      {"github.com/apache/cassandra-gocql-driver", 1, true},
-      {"Apache Cassandra Java Driver", 2, false},
+      // gocql gets its internode columns advertised, and then events follow them.
+      {"github.com/apache/cassandra-gocql-driver", 0, 0, true},
+      // With the columns kept it needs the address the node sent.
+      {"github.com/apache/cassandra-gocql-driver", 0, 1, false},
+      {"Apache Cassandra Java Driver", 0, 0, true},
+      {"github.com/apache/cassandra-gocql-driver", 1, 1, true},
+      {"Apache Cassandra Java Driver", 2, 0, false},
+      {"Apache Cassandra Java Driver", 2, 2, true},
   };
   const uint8_t version = 5;
   const Layout layout = addressPerNode();
   for (const Case& c : cases) {
     SCOPED_TRACE(c.driver_);
     SCOPED_TRACE(c.configured_);
+    SCOPED_TRACE(c.internode_);
     SessionOptions options = mirroredWithoutC(layout);
     if (c.configured_ == 1) {
       options.event_addresses_ = cql::topology::EventAddressMode::Rewrite;
     } else if (c.configured_ == 2) {
       options.event_addresses_ = cql::topology::EventAddressMode::KeepOriginal;
+    }
+    if (c.internode_ == 1) {
+      options.internode_addresses_ = cql::topology::InternodeAddressMode::Keep;
+    } else if (c.internode_ == 2) {
+      options.internode_addresses_ = cql::topology::InternodeAddressMode::Advertise;
     }
     FilterHarness harness(options);
     std::string expected = handshake(harness, version, c.driver_);

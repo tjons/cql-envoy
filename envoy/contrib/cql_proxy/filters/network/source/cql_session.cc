@@ -33,6 +33,13 @@ cql::topology::EventAddressMode eventAddressModeForDriver(const std::string& dri
   return cql::topology::EventAddressMode::Rewrite;
 }
 
+cql::topology::InternodeAddressMode internodeAddressModeForDriver(const std::string& driver_name) {
+  if (driver_name.find("gocql") != std::string::npos) {
+    return cql::topology::InternodeAddressMode::Advertise;
+  }
+  return cql::topology::InternodeAddressMode::Keep;
+}
+
 // ---- StreamRebuilder ----
 
 void StreamRebuilder::beginStreamedFrame(const cql::FrameHeader& header, cql::Framing framing) {
@@ -136,7 +143,9 @@ cql::BodyMode Session::Sink::onHeader(const cql::FrameHeader& header) {
       session_.response_scanner_.stop();
     }
     if (session_.tracker_ != nullptr && !session_.responses_owned_ &&
-        header.version <= cql::kMaxVersion && session_.tracker_->wantsResponse(header)) {
+        header.version <= cql::kMaxVersion &&
+        (session_.tracker_->wantsResponse(header) ||
+         session_.refused_peer_lookups_.count(header.stream) > 0)) {
       // The frame may have to be replaced, which cannot be done to a stream that is passing
       // through. beginResponseData() is meant to make this impossible; if it happens anyway
       // the frame must not go out.
@@ -231,16 +240,20 @@ Session::Session(const SessionOptions& options, SessionCallbacks& callbacks)
       response_sink_(*this, cql::Direction::Response), requests_(options.max_tracked_requests_) {
   if (options_.topology_state_ != nullptr) {
     // Until STARTUP names the driver, events are rewritten. No event can arrive before then.
-    makeTracker(options_.event_addresses_.value_or(cql::topology::EventAddressMode::Rewrite));
+    makeTracker(options_.event_addresses_.value_or(cql::topology::EventAddressMode::Rewrite),
+                options_.internode_addresses_.value_or(cql::topology::InternodeAddressMode::Keep));
   }
 }
 
-void Session::makeTracker(cql::topology::EventAddressMode event_addresses) {
+void Session::makeTracker(cql::topology::EventAddressMode event_addresses,
+                          cql::topology::InternodeAddressMode internode_addresses) {
   cql::topology::TrackerOptions tracker_options;
   tracker_options.event_addresses = event_addresses;
+  tracker_options.internode_addresses = internode_addresses;
   tracker_ =
       std::make_unique<cql::topology::ConnectionTracker>(options_.topology_state_, tracker_options);
   tracker_event_addresses_ = event_addresses;
+  tracker_internode_addresses_ = internode_addresses;
   tracker_->setCompression(codec_.compression());
   applyLocalHostId();
 }
@@ -311,7 +324,7 @@ void Session::failFromCallback(cql::Direction direction, SessionFailure failure,
 }
 
 bool Session::wantsResponseOwnership() const {
-  return options_.rebuild_responses_ || registered_for_events_ ||
+  return options_.rebuild_responses_ || registered_for_events_ || !refused_peer_lookups_.empty() ||
          (tracker_ != nullptr && tracker_->pendingCount() > 0);
 }
 
@@ -425,6 +438,9 @@ bool Session::wantsRequestBody(const cql::FrameHeader& header) const {
   switch (static_cast<cql::Opcode>(header.opcode)) {
   case cql::Opcode::AuthResponse:
     return !state_.ready_;
+  case cql::Opcode::Register:
+    // Which events the client wants decides which the proxy may send it.
+    return tracker_ != nullptr;
   case cql::Opcode::Query:
     return !options_.reject_query_substring_.empty() || tracker_ != nullptr ||
            options_.statement_cache_ != nullptr;
@@ -448,6 +464,10 @@ bool Session::wantsResponseBody(const cql::FrameHeader& header) const {
   if (tracker_ != nullptr && tracker_->wantsResponse(header)) {
     return true;
   }
+  // A response that is replaced as a whole must not start to go out.
+  if (!refused_peer_lookups_.empty() && refused_peer_lookups_.count(header.stream) > 0) {
+    return true;
+  }
   if (header.is(cql::Opcode::Error)) {
     return header.length <= MaxInspectedBodySize;
   }
@@ -465,6 +485,8 @@ void Session::onRequestFrame(const cql::Frame& frame) {
     noteAuthResponse(frame);
   } else if (header.is(cql::Opcode::Startup)) {
     noteStartup(frame);
+  } else if (header.is(cql::Opcode::Register)) {
+    noteRegister(frame);
   } else if (options_.capture_request_fields_ && current_request_ != nullptr &&
              (header.is(cql::Opcode::Query) || header.is(cql::Opcode::Execute))) {
     // The body was buffered for another reason; the fields are read from the whole of it.
@@ -491,6 +513,16 @@ void Session::onRequestFrame(const cql::Frame& frame) {
   if (tracker_ != nullptr && (header.is(cql::Opcode::Query) || header.is(cql::Opcode::Prepare) ||
                               header.is(cql::Opcode::Execute))) {
     if (tracker_->onRequest(header, frame.body) == cql::topology::RequestAction::Reject) {
+      if (tracker_->lastReject() == cql::topology::RejectReason::PeerLookup &&
+          refused_peer_lookups_.size() < MaxRefusedPeerLookups) {
+        // A read of a peers table by key, on a connection whose `peer` column carries
+        // advertised addresses: the key the client has is not one Cassandra knows. The request
+        // stream is not owned, so the request goes to the server like any other; what comes
+        // back on its stream is replaced by an error (see onResponseFrame()). The response
+        // stream is owned from the server's next buffer on, as for a tracked request.
+        refused_peer_lookups_.insert(header.stream);
+        return;
+      }
       // The tracker follows a bounded number of topology requests per connection (256; a
       // driver has a handful in flight). The result of this one could not be rewritten, and
       // an unrewritten one would hand the client node addresses it may not be able to reach.
@@ -525,12 +557,59 @@ void Session::onResponseFrame(const cql::Frame& frame) {
   }
 
   const cql::Framing framing = codec_.response().framing();
+  if (!refused_peer_lookups_.empty() && responses_owned_ && !header.is(cql::Opcode::Event) &&
+      refused_peer_lookups_.erase(header.stream) > 0) {
+    // Invalid rather than Server_error: it says the statement is the problem, drivers hand it
+    // to the caller instead of trying another node (where it would be refused again), and
+    // none takes it as a reason to give up on the connection.
+    if (current_response_ != nullptr) {
+      current_response_->result_kind_.reset();
+      current_response_->error_code_ = cql::ErrorCodes::Invalid;
+    }
+    const LocalReply reply = makeError(
+        header.version, header.stream, cql::ErrorCodes::Invalid,
+        "cql_proxy: system.peers and system.peers_v2 cannot be read by key on this connection: "
+        "its peer column carries the addresses of the proxy");
+    response_out_.addFrame(reply.header_, reply.body_, framing);
+    callbacks_.onPeerLookupRefused(header);
+    return;
+  }
   // Topology rewriting (PLAN.md section 4.5): this is where a rewritten RESULT or EVENT takes
   // the place of the original. The stream is owned here; Sink::onHeader() saw to that.
   if (tracker_ != nullptr && responses_owned_ && tracker_->wantsResponse(header)) {
+    // The server's word about a node. If the proxy has told this client the same already (it
+    // sees a node fail long before gossip does), the client does not hear it twice.
+    cql::topology::HostId event_node;
+    NodeChange::Kind event_kind = NodeChange::Kind::Up;
+    const bool node_event =
+        header.is(cql::Opcode::Event) && nodeEventOf(frame, event_node, event_kind);
+    if (node_event) {
+      const auto told = nodes_told_.find(event_node);
+      if (told != nodes_told_.end()) {
+        const NodeTold& state = told->second;
+        const bool repeats =
+            (event_kind == NodeChange::Kind::Up && state.status_by_proxy_ &&
+             state.status_ == NodeTold::Status::Up) ||
+            (event_kind == NodeChange::Kind::Down && state.status_by_proxy_ &&
+             state.status_ == NodeTold::Status::Down) ||
+            (event_kind == NodeChange::Kind::Added && state.membership_by_proxy_ &&
+             state.membership_ == NodeTold::Membership::Added) ||
+            (event_kind == NodeChange::Kind::Removed && state.membership_by_proxy_ &&
+             state.membership_ == NodeTold::Membership::Removed);
+        if (repeats) {
+          callbacks_.onServerEventSuppressed(header);
+          current_response_ = nullptr;
+          return;
+        }
+      }
+    }
     cql::Buffer new_body;
     const cql::topology::Outcome outcome = tracker_->onResponse(header, frame.body, new_body);
     callbacks_.onTopologyOutcome(header, outcome);
+    if (node_event && (outcome.action == cql::topology::Action::Pass ||
+                       outcome.action == cql::topology::Action::Replace)) {
+      tellNode(event_node, event_kind, false);
+    }
     switch (outcome.action) {
     case cql::topology::Action::Pass:
       break;
@@ -763,15 +842,20 @@ void Session::noteStartup(const cql::Frame& frame) {
   state_.driver_name_ = driver_name.has_value() ? std::string(*driver_name) : "";
   state_.driver_version_ = driver_version.has_value() ? std::string(*driver_version) : "";
 
-  if (tracker_ == nullptr || options_.event_addresses_.has_value() ||
-      tracker_->pendingCount() > 0) {
+  if (tracker_ == nullptr) {
     return;
   }
-  const cql::topology::EventAddressMode wanted = eventAddressModeForDriver(state_.driver_name_);
-  if (wanted != tracker_event_addresses_) {
+  const cql::topology::EventAddressMode events =
+      options_.event_addresses_.value_or(eventAddressModeForDriver(state_.driver_name_));
+  const cql::topology::InternodeAddressMode internode =
+      options_.internode_addresses_.value_or(internodeAddressModeForDriver(state_.driver_name_));
+  if ((events != tracker_event_addresses_ || internode != tracker_internode_addresses_) &&
+      tracker_->pendingCount() == 0) {
     // The tracker takes its options when it is made, and has seen nothing yet.
-    makeTracker(wanted);
+    makeTracker(events, internode);
   }
+  callbacks_.onInternodeAddressMode(tracker_internode_addresses_ ==
+                                    cql::topology::InternodeAddressMode::Advertise);
 }
 
 void Session::noteError(const cql::Frame& frame) {
@@ -859,6 +943,158 @@ void Session::analyzeStatement(const cql::Frame& frame) {
     analysis = options_.statement_cache_->analyze(prepare.query);
   }
   callbacks_.onStatementAnalyzed(frame.header, *analysis);
+}
+
+void Session::noteRegister(const cql::Frame& frame) {
+  cql::Buffer scratch;
+  cql::Bytes message;
+  cql::Register request;
+  if (!plainMessage(frame, scratch, message) || !cql::parseRegister(message, request)) {
+    return;
+  }
+  for (const auto& type : request.event_types) {
+    if (type == "STATUS_CHANGE") {
+      registered_status_change_ = true;
+    } else if (type == "TOPOLOGY_CHANGE") {
+      registered_topology_change_ = true;
+    }
+  }
+}
+
+bool Session::nodeEventOf(const cql::Frame& frame, cql::topology::HostId& host_id,
+                          NodeChange::Kind& kind) const {
+  cql::Buffer scratch;
+  cql::Bytes message;
+  cql::Event event;
+  if (!plainMessage(frame, scratch, message) || !cql::parseEvent(message, event)) {
+    return false;
+  }
+  if (event.type == "STATUS_CHANGE") {
+    if (event.change == "UP") {
+      kind = NodeChange::Kind::Up;
+    } else if (event.change == "DOWN") {
+      kind = NodeChange::Kind::Down;
+    } else {
+      return false;
+    }
+  } else if (event.type == "TOPOLOGY_CHANGE") {
+    if (event.change == "NEW_NODE") {
+      kind = NodeChange::Kind::Added;
+    } else if (event.change == "REMOVED_NODE") {
+      kind = NodeChange::Kind::Removed;
+    } else {
+      return false;
+    }
+  } else {
+    return false;
+  }
+  // The server names the node by its native address. The snapshot knows it for every node the
+  // control plane listed with one; the directory, for those some client has read a row of.
+  const std::optional<cql::topology::IpAddress> address =
+      cql::topology::IpAddress::fromBytes(event.node.address);
+  if (!address.has_value()) {
+    return false;
+  }
+  const std::shared_ptr<const cql::topology::TopologySnapshot> snapshot =
+      options_.topology_state_->snapshot();
+  std::optional<cql::topology::HostId> found;
+  if (snapshot != nullptr) {
+    found = snapshot->findByNative(*address, event.node.port);
+  }
+  if (!found.has_value()) {
+    found = options_.topology_state_->lookupNative(*address, event.node.port);
+  }
+  if (!found.has_value()) {
+    return false;
+  }
+  host_id = *found;
+  return true;
+}
+
+bool Session::tellNode(const cql::topology::HostId& host_id, NodeChange::Kind kind, bool by_proxy) {
+  auto it = nodes_told_.find(host_id);
+  if (it == nodes_told_.end()) {
+    if (nodes_told_.size() >= MaxNodesTold) {
+      // Not remembered: nothing about this node is ever held back.
+      return true;
+    }
+    it = nodes_told_.emplace(host_id, NodeTold()).first;
+  }
+  NodeTold& told = it->second;
+  switch (kind) {
+  case NodeChange::Kind::Up:
+  case NodeChange::Kind::Down: {
+    const NodeTold::Status status =
+        kind == NodeChange::Kind::Up ? NodeTold::Status::Up : NodeTold::Status::Down;
+    if (told.status_ == status && (by_proxy || told.status_by_proxy_)) {
+      return false;
+    }
+    told.status_ = status;
+    told.status_by_proxy_ = by_proxy;
+    return true;
+  }
+  case NodeChange::Kind::Added:
+  case NodeChange::Kind::Removed: {
+    const NodeTold::Membership membership = kind == NodeChange::Kind::Added
+                                                ? NodeTold::Membership::Added
+                                                : NodeTold::Membership::Removed;
+    if (told.membership_ == membership && (by_proxy || told.membership_by_proxy_)) {
+      return false;
+    }
+    told.membership_ = membership;
+    told.membership_by_proxy_ = by_proxy;
+    // A node that comes or goes starts over: whatever is said about its status next is news.
+    told.status_ = NodeTold::Status::Unknown;
+    told.status_by_proxy_ = false;
+    return true;
+  }
+  }
+  return true;
+}
+
+NodeEventResult Session::queueNodeEvent(const NodeChange& change) {
+  const bool topology =
+      change.kind_ == NodeChange::Kind::Added || change.kind_ == NodeChange::Kind::Removed;
+  if (tracker_ == nullptr || !state_.ready_ || state_.protocol_version_ == 0 ||
+      !(topology ? registered_topology_change_ : registered_status_change_)) {
+    return NodeEventResult::NotRegistered;
+  }
+  const std::optional<cql::topology::Endpoint> endpoint =
+      syntheticEventEndpoint(change, tracker_event_addresses_, tracker_internode_addresses_,
+                             options_.topology_state_->snapshot()->addressPerNode());
+  if (!endpoint.has_value() || endpoint->address.empty()) {
+    return NodeEventResult::NoAddress;
+  }
+  if (!tellNode(change.host_id_, change.kind_, true)) {
+    return NodeEventResult::Redundant;
+  }
+
+  LocalReply event;
+  event.header_.version = state_.protocol_version_;
+  event.header_.response = true;
+  event.header_.flags = 0;
+  event.header_.stream = -1;
+  event.header_.opcode = static_cast<uint8_t>(cql::Opcode::Event);
+  serializeNodeEvent(change, *endpoint, event.body_);
+  event.header_.length = static_cast<uint32_t>(event.body_.size());
+
+  // Reported like an EVENT of the server's, marked as the proxy's.
+  RequestRecord record;
+  record.stream_ = -1;
+  record.version_ = event.header_.version;
+  record.opcode_ = event.header_.opcode;
+  record.response_opcode_ = event.header_.opcode;
+  record.response_bytes_ = cql::kFrameHeaderSize + event.body_.size();
+  record.request_start_ = now_;
+  record.response_start_ = now_;
+  record.response_end_ = now_;
+  record.response_started_ = true;
+  record.response_complete_ = true;
+  record.proxy_event_ = true;
+  record.outcome_ = RequestOutcome::Event;
+  local_replies_.push_back(std::move(event));
+  callbacks_.onRequestComplete(record);
+  return NodeEventResult::Queued;
 }
 
 Session::LocalReply Session::makeError(uint8_t version, int16_t stream, int32_t code,

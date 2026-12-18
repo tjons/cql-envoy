@@ -40,7 +40,8 @@ struct TopologyNode {
  * nullptr and sets `error` if it cannot be used:
  *   - an address is not an IPv4 or IPv6 address, or a port is outside 1..65535,
  *   - a native port is given without a native address,
- *   - there is no node, a host_id is not a UUID or appears twice,
+ *   - there is no node (unless `allow_no_nodes`: with nodes from service discovery, a cluster
+ *     without endpoints is a state, not a mistake), a host_id is not a UUID or appears twice,
  *   - two nodes are advertised at the same address and port (drivers key hosts by endpoint, and
  *     some by address alone),
  *   - the contact endpoint is also a node's advertised endpoint (PLAN.md section 4.4: the Java
@@ -48,7 +49,8 @@ struct TopologyNode {
  */
 std::shared_ptr<const cql::topology::TopologySnapshot>
 makeTopologySnapshot(const std::string& contact_address, uint32_t contact_port,
-                     const std::vector<TopologyNode>& nodes, std::string& error);
+                     const std::vector<TopologyNode>& nodes, std::string& error,
+                     bool allow_no_nodes = false);
 
 /**
  * The node that is advertised at this address and port, if any.
@@ -56,6 +58,28 @@ makeTopologySnapshot(const std::string& contact_address, uint32_t contact_port,
 std::optional<cql::topology::HostId>
 findNodeByAdvertisedEndpoint(const cql::topology::TopologySnapshot& snapshot,
                              const std::string& address, uint32_t port);
+
+/**
+ * True if this address and port are the contact endpoint.
+ */
+bool isContactEndpoint(const cql::topology::TopologySnapshot& snapshot, const std::string& address,
+                       uint32_t port);
+
+/**
+ * One node of a snapshot.
+ */
+struct NodeView {
+  cql::topology::HostId host_id_;
+  // Where clients are told to reach it.
+  cql::topology::Endpoint advertised_;
+  // The node's own native-transport endpoint, if known. Port 0: any port.
+  std::optional<cql::topology::Endpoint> native_;
+};
+
+/**
+ * The nodes of a snapshot, ordered by host_id.
+ */
+std::vector<NodeView> listNodes(const cql::topology::TopologySnapshot& snapshot);
 
 } // namespace CqlProxy
 } // namespace NetworkFilters

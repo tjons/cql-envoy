@@ -278,6 +278,9 @@ private:
             {"CQL_OUTCOME",
              [] {
                return text([](const CqlLogEntry& entry) {
+                 if (entry.record_.proxy_event_) {
+                   return named("proxy_event");
+                 }
                  return named(requestOutcomeName(entry.record_.outcome_));
                });
              }},

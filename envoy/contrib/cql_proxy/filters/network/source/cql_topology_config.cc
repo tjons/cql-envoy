@@ -1,5 +1,6 @@
 #include "contrib/cql_proxy/filters/network/source/cql_topology_config.h"
 
+#include <algorithm>
 #include <set>
 #include <utility>
 
@@ -59,11 +60,33 @@ findNodeByAdvertisedEndpoint(const cql::topology::TopologySnapshot& snapshot,
   return std::nullopt;
 }
 
+bool isContactEndpoint(const cql::topology::TopologySnapshot& snapshot, const std::string& address,
+                       uint32_t port) {
+  const std::optional<cql::topology::IpAddress> ip = cql::topology::IpAddress::parse(address);
+  return ip.has_value() && *ip == snapshot.contactAddress() && port == snapshot.contactPort();
+}
+
+std::vector<NodeView> listNodes(const cql::topology::TopologySnapshot& snapshot) {
+  std::vector<NodeView> nodes;
+  nodes.reserve(snapshot.nodes().size());
+  for (const auto& node : snapshot.nodes()) {
+    NodeView view;
+    view.host_id_ = node.first;
+    view.advertised_ = cql::topology::Endpoint{node.second.address, node.second.port};
+    view.native_ = node.second.native;
+    nodes.push_back(view);
+  }
+  std::sort(nodes.begin(), nodes.end(),
+            [](const NodeView& a, const NodeView& b) { return a.host_id_ < b.host_id_; });
+  return nodes;
+}
+
 // ---- end of the part that knows the snapshot API ---------------------------------------------
 
 std::shared_ptr<const cql::topology::TopologySnapshot>
 makeTopologySnapshot(const std::string& contact_address, uint32_t contact_port,
-                     const std::vector<TopologyNode>& nodes, std::string& error) {
+                     const std::vector<TopologyNode>& nodes, std::string& error,
+                     bool allow_no_nodes) {
   const std::optional<cql::topology::IpAddress> contact =
       cql::topology::IpAddress::parse(contact_address);
   if (!contact.has_value() || contact->isUnspecified()) {
@@ -74,7 +97,7 @@ makeTopologySnapshot(const std::string& contact_address, uint32_t contact_port,
     error = "contact_port must be between 1 and 65535";
     return nullptr;
   }
-  if (nodes.empty()) {
+  if (nodes.empty() && !allow_no_nodes) {
     error = "no nodes are listed";
     return nullptr;
   }

@@ -147,6 +147,9 @@ response_bytes: "%CQL_RESPONSE_BYTES%"
 duration_us: "%CQL_DURATION%"
 upstream_us: "%CQL_UPSTREAM_DURATION%"
 rewritten: "%CQL_TOPOLOGY_REWRITTEN%"
+sni: "%REQUESTED_SERVER_NAME%"
+connection_bytes: "%BYTES_RECEIVED%"
+mixed: "%CQL_OPCODE% in %BYTES_RECEIVED%"
 )EOF",
                             format);
   auto formatter =
@@ -175,6 +178,11 @@ rewritten: "%CQL_TOPOLOGY_REWRITTEN%"
   EXPECT_EQ(2500, fields.at("duration_us").number_value());
   EXPECT_EQ(2400, fields.at("upstream_us").number_value());
   EXPECT_EQ("false", fields.at("rewritten").string_value());
+  // Envoy's own commands next to the filter's, in one format and in one value.
+  EXPECT_EQ(Protobuf::Value::kNullValue, fields.at("sni").kind_case());
+  EXPECT_EQ(Protobuf::Value::kNumberValue, fields.at("connection_bytes").kind_case());
+  EXPECT_EQ(0, fields.at("connection_bytes").number_value());
+  EXPECT_EQ("EXECUTE in 0", fields.at("mixed").string_value());
 }
 
 TEST(CqlAccessLogNamesTest, Names) {

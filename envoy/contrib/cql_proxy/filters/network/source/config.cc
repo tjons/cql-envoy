@@ -14,6 +14,7 @@
 
 #include "contrib/cql_proxy/filters/network/source/cql_access_log.h"
 #include "contrib/cql_proxy/filters/network/source/cql_filter.h"
+#include "contrib/cql_proxy/filters/network/source/cql_node_map.h"
 #include "contrib/cql_proxy/filters/network/source/cql_topology_config.h"
 
 namespace Envoy {
@@ -23,29 +24,36 @@ namespace CqlProxy {
 
 SINGLETON_MANAGER_REGISTRATION(cql_proxy_topology_registry);
 
-std::shared_ptr<cql::topology::TopologyState>
-TopologyRegistry::getOrCreate(uint64_t key,
-                              std::shared_ptr<const cql::topology::TopologySnapshot> snapshot) {
-  // Forget the states whose last configuration is gone.
-  for (auto it = states_.begin(); it != states_.end();) {
+TopologyWatcherSharedPtr TopologyRegistry::find(uint64_t key) {
+  // Forget the watchers whose last configuration is gone.
+  for (auto it = watchers_.begin(); it != watchers_.end();) {
     if (it->second.expired()) {
-      it = states_.erase(it);
+      it = watchers_.erase(it);
     } else {
       ++it;
     }
   }
-  const auto found = states_.find(key);
-  if (found != states_.end()) {
-    std::shared_ptr<cql::topology::TopologyState> state = found->second.lock();
-    if (state != nullptr) {
-      return state;
-    }
-  }
-  std::shared_ptr<cql::topology::TopologyState> state =
-      std::make_shared<cql::topology::TopologyState>(std::move(snapshot));
-  states_[key] = state;
-  return state;
+  const auto found = watchers_.find(key);
+  return found != watchers_.end() ? found->second.lock() : nullptr;
 }
+
+void TopologyRegistry::add(uint64_t key, const TopologyWatcherSharedPtr& watcher) {
+  watchers_[key] = watcher;
+}
+
+namespace {
+
+// Defaults of Topology.EndpointMetadataNodes.
+constexpr char DefaultMetadataNamespace[] = "envoy.filters.network.cql_proxy";
+constexpr char DefaultHostIdKey[] = "host_id";
+constexpr char DefaultAddressKey[] = "advertised_address";
+constexpr char DefaultPortKey[] = "advertised_port";
+
+std::string valueOr(const std::string& value, const char* fallback) {
+  return value.empty() ? std::string(fallback) : value;
+}
+
+} // namespace
 
 absl::StatusOr<Network::FilterFactoryCb> CqlProxyConfigFactory::createFilterFactoryFromProtoTyped(
     const envoy::extensions::filters::network::cql_proxy::v3alpha::CqlProxy& proto_config,
@@ -67,6 +75,7 @@ absl::StatusOr<Network::FilterFactoryCb> CqlProxyConfigFactory::createFilterFact
   options.session_.reject_query_substring_ = experimental.reject_query_substring();
   options.session_.rebuild_requests_ = experimental.rebuild_requests();
   options.session_.rebuild_responses_ = experimental.rebuild_responses();
+  options.reset_until_upstream_responds_ = proto_config.reset_until_upstream_responds();
   options.session_.max_tracked_requests_ =
       PROTOBUF_GET_WRAPPED_OR_DEFAULT(proto_config, max_tracked_requests, 1024);
 
@@ -93,48 +102,83 @@ absl::StatusOr<Network::FilterFactoryCb> CqlProxyConfigFactory::createFilterFact
   case Topology::PASSTHROUGH:
     break;
   case Topology::MIRRORED: {
-    if (!topology.has_static_nodes()) {
-      return absl::InvalidArgumentError(
-          "cql_proxy: topology: mirrored mode needs static_nodes (endpoint_metadata is not "
-          "implemented yet)");
-    }
-    std::vector<TopologyNode> nodes;
-    for (const Topology::Node& node : topology.static_nodes().nodes()) {
-      TopologyNode out;
-      out.host_id_ = node.host_id();
-      out.address_ = node.address();
-      out.port_ = node.port();
-      out.native_address_ = node.native_address();
-      out.native_port_ = node.native_port();
-      nodes.push_back(out);
-    }
-    std::string error;
-    std::shared_ptr<const cql::topology::TopologySnapshot> snapshot =
-        makeTopologySnapshot(topology.contact_address(), topology.contact_port(), nodes, error);
-    if (snapshot == nullptr) {
-      return absl::InvalidArgumentError(fmt::format("cql_proxy: topology: {}", error));
-    }
-    if (!snapshot->addressPerNode()) {
-      // PLAN.md section 4.4: gocql tells hosts apart by address alone and the Node.js driver
-      // dials every node on one port, so neither can use nodes that differ only by port.
-      if (topology.require_address_per_node()) {
-        return absl::InvalidArgumentError(
-            "cql_proxy: topology: some nodes share an advertised address or use the contact "
-            "address, and require_address_per_node is set");
+    NodeMap::Options map_options;
+    map_options.contact_address_ = topology.contact_address();
+    map_options.contact_port_ = topology.contact_port();
+    map_options.require_address_per_node_ = topology.require_address_per_node();
+    TopologyWatcher::Options watcher_options;
+    watcher_options.cluster_ = topology.cluster();
+    const auto& metadata = topology.endpoint_metadata();
+    watcher_options.metadata_namespace_ =
+        valueOr(metadata.metadata_namespace(), DefaultMetadataNamespace);
+    watcher_options.host_id_key_ = valueOr(metadata.host_id_key(), DefaultHostIdKey);
+    watcher_options.address_key_ = valueOr(metadata.address_key(), DefaultAddressKey);
+    watcher_options.port_key_ = valueOr(metadata.port_key(), DefaultPortKey);
+    watcher_options.events_enabled_ = !topology.node_events().disabled();
+    watcher_options.event_delay_ =
+        std::chrono::milliseconds(PROTOBUF_GET_MS_OR_DEFAULT(topology.node_events(), delay, 100));
+
+    if (topology.has_static_nodes()) {
+      for (const Topology::Node& node : topology.static_nodes().nodes()) {
+        TopologyNode out;
+        out.host_id_ = node.host_id();
+        out.address_ = node.address();
+        out.port_ = node.port();
+        out.native_address_ = node.native_address();
+        out.native_port_ = node.native_port();
+        map_options.static_nodes_.push_back(out);
       }
-      ENVOY_LOG(warn,
-                "cql_proxy: topology: some nodes share an advertised address or use the contact "
-                "address and differ by port only. gocql and the Node.js driver cannot use "
-                "such a topology: gocql sees those nodes as one host, the Node.js driver dials "
-                "every node on its one configured port.");
+    } else if (topology.has_endpoint_metadata()) {
+      map_options.nodes_from_hosts_ = true;
+      if (topology.cluster().empty()) {
+        return absl::InvalidArgumentError(
+            "cql_proxy: topology: endpoint_metadata needs cluster, the cluster whose endpoints "
+            "are the nodes");
+      }
+    } else {
+      return absl::InvalidArgumentError(
+          "cql_proxy: topology: mirrored mode needs static_nodes or endpoint_metadata");
     }
+
     // Pinned: the registry only holds weak pointers, and looking it up again must find it.
     std::shared_ptr<TopologyRegistry> registry =
         context.serverFactoryContext().singletonManager().getTyped<TopologyRegistry>(
             SINGLETON_MANAGER_REGISTERED_NAME(cql_proxy_topology_registry),
             []() { return std::make_shared<TopologyRegistry>(); }, true);
-    options.session_.topology_state_ =
-        registry->getOrCreate(MessageUtil::hash(topology), std::move(snapshot));
+    const uint64_t key = MessageUtil::hash(topology);
+    TopologyWatcherSharedPtr watcher = registry->find(key);
+    if (watcher == nullptr) {
+      std::string error;
+      std::unique_ptr<NodeMap> node_map = NodeMap::create(map_options, error);
+      if (node_map == nullptr) {
+        return absl::InvalidArgumentError(fmt::format("cql_proxy: topology: {}", error));
+      }
+      if (!node_map->snapshot()->addressPerNode()) {
+        // PLAN.md section 4.4: gocql tells hosts apart by address alone and the Node.js driver
+        // dials every node on one port, so neither can use nodes that differ only by port.
+        if (topology.require_address_per_node()) {
+          return absl::InvalidArgumentError(
+              "cql_proxy: topology: some nodes share an advertised address or use the contact "
+              "address, and require_address_per_node is set");
+        }
+        ENVOY_LOG(warn,
+                  "cql_proxy: topology: some nodes share an advertised address or use the contact "
+                  "address and differ by port only. gocql and the Node.js driver cannot use "
+                  "such a topology: gocql sees those nodes as one host, the Node.js driver dials "
+                  "every node on its one configured port.");
+      }
+      Server::Configuration::ServerFactoryContext& server = context.serverFactoryContext();
+      watcher = std::make_shared<TopologyWatcher>(
+          watcher_options, std::move(node_map), server.clusterManager(),
+          server.mainThreadDispatcher(), server.threadLocal(), server.serverScope());
+      registry->add(key, watcher);
+    }
+    options.session_.topology_state_ = watcher->state();
+    // Also what keeps the watcher alive for as long as this configuration is.
+    options.node_events_ = watcher;
+    if (topology.route_by_local_address()) {
+      options.lb_metadata_key_ = watcher_options.host_id_key_;
+    }
     switch (topology.event_address_mode()) {
     case Topology::REWRITE:
       options.session_.event_addresses_ = cql::topology::EventAddressMode::Rewrite;
@@ -144,6 +188,17 @@ absl::StatusOr<Network::FilterFactoryCb> CqlProxyConfigFactory::createFilterFact
       break;
     default:
       // BY_DRIVER: left to each connection.
+      break;
+    }
+    switch (topology.internode_address_mode()) {
+    case Topology::INTERNODE_KEEP:
+      options.session_.internode_addresses_ = cql::topology::InternodeAddressMode::Keep;
+      break;
+    case Topology::INTERNODE_ADVERTISE:
+      options.session_.internode_addresses_ = cql::topology::InternodeAddressMode::Advertise;
+      break;
+    default:
+      // INTERNODE_BY_DRIVER: left to each connection.
       break;
     }
     break;

@@ -40,7 +40,8 @@ public:
  *   CQL_ROLE               role the connection authenticated as (empty before AUTH_SUCCESS)
  *   CQL_KEYSPACE           keyspace the connection is using when the entry is written
  *   CQL_CONSISTENCY        consistency level of a QUERY or EXECUTE, by name
- *   CQL_OUTCOME            response, local_reply, superseded, connection_closed, event
+ *   CQL_OUTCOME            response, local_reply, superseded, connection_closed, event,
+ *                          proxy_event (an event the filter made itself)
  *   CQL_RESPONSE_OPCODE    opcode of the response by name
  *   CQL_RESULT_KIND        Void, Rows, Set_keyspace, Prepared, Schema_change
  *   CQL_ERROR_CODE         error code of an ERROR response, as 0x2200

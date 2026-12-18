@@ -46,9 +46,14 @@ envoy_cc_test_library(
         ":cql_test_utils_lib",
         "//contrib/cql_proxy/filters/network/source:access_log_lib",
         "//contrib/cql_proxy/filters/network/source:filter",
+        "//contrib/cql_proxy/filters/network/source:node_events_lib",
         "//envoy/access_log:access_log_interface",
+        "//envoy/common:base_includes",
         "//envoy/common:time_interface",
         "//source/common/buffer:buffer_lib",
+        # Envoy's own format commands register themselves from this library. The server binary
+        # and the integration test library link it; a unit test has to ask for it.
+        "//source/common/formatter:formatter_extension_lib",
         "//source/common/formatter:substitution_formatter_lib",
         "//source/common/network:utility_lib",
         "//test/common/stats:stat_test_utility_lib",
@@ -94,10 +99,45 @@ envoy_cc_test(
     srcs = ["cql_access_log_test.cc"],
     deps = [
         "//contrib/cql_proxy/filters/network/source:access_log_lib",
+        "//source/common/formatter:formatter_extension_lib",
         "//source/common/formatter:substitution_format_string_lib",
         "//source/common/formatter:substitution_formatter_lib",
         "//test/mocks/stream_info:stream_info_mocks",
         "//test/test_common:utility_lib",
+    ],
+)
+
+# The node map from service discovery, the events the filter sends itself, routing by local
+# address.
+envoy_cc_test(
+    name = "cql_node_events_test",
+    srcs = ["cql_node_events_test.cc"],
+    deps = [
+        ":cql_filter_harness_lib",
+        ":cql_test_utils_lib",
+        "//contrib/cql_proxy/filters/network/source:filter",
+        "//contrib/cql_proxy/filters/network/source:node_map_lib",
+        "//contrib/cql_proxy/filters/network/source:session_lib",
+        "//contrib/cql_proxy/filters/network/source:topology_config_lib",
+    ],
+)
+
+# The watch on the cluster that holds the nodes.
+envoy_cc_test(
+    name = "cql_topology_watcher_test",
+    srcs = ["cql_topology_watcher_test.cc"],
+    deps = [
+        "//contrib/cql_proxy/filters/network/source:node_map_lib",
+        "//contrib/cql_proxy/filters/network/source:topology_config_lib",
+        "//contrib/cql_proxy/filters/network/source:topology_watcher_lib",
+        "//source/common/stats:isolated_store_lib",
+        "//test/common/upstream:utility_lib",
+        "//test/mocks/event:event_mocks",
+        "//test/mocks/thread_local:thread_local_mocks",
+        "//test/mocks/upstream:cluster_manager_mocks",
+        "//test/mocks/upstream:thread_local_cluster_mocks",
+        "//test/test_common:utility_lib",
+        "@envoy_api//envoy/config/core/v3:pkg_cc_proto",
     ],
 )
 
@@ -123,11 +163,15 @@ envoy_cc_test(
         "//contrib/cql_proxy/filters/network/source:filter",
         "//envoy/registry",
         "//source/common/buffer:buffer_lib",
+        "//source/common/formatter:formatter_extension_lib",
         "//source/extensions/access_loggers/file:config",
+        "//test/common/upstream:utility_lib",
         "//test/mocks/network:network_mocks",
         "//test/mocks/server:factory_context_mocks",
+        "//test/mocks/upstream:cluster_manager_mocks",
         "//test/test_common:utility_lib",
         "@envoy_api//contrib/envoy/extensions/filters/network/cql_proxy/v3alpha:pkg_cc_proto",
+        "@envoy_api//envoy/config/core/v3:pkg_cc_proto",
     ],
 )
 
@@ -182,5 +226,25 @@ envoy_cc_test(
         "//test/test_common:environment_lib",
         "//test/test_common:network_utility_lib",
         "//test/test_common:utility_lib",
+    ],
+)
+
+# The node map from an EDS cluster whose endpoints change.
+envoy_cc_test(
+    name = "cql_discovery_integration_test",
+    size = "large",
+    srcs = ["cql_discovery_integration_test.cc"],
+    deps = [
+        ":cql_integration_lib",
+        ":cql_test_utils_lib",
+        "//source/extensions/clusters/eds:eds_lib",
+        "//test/config:utility_lib",
+        "//test/test_common:environment_lib",
+        "//test/test_common:network_utility_lib",
+        "//test/test_common:utility_lib",
+        "@envoy_api//envoy/config/bootstrap/v3:pkg_cc_proto",
+        "@envoy_api//envoy/config/cluster/v3:pkg_cc_proto",
+        "@envoy_api//envoy/config/core/v3:pkg_cc_proto",
+        "@envoy_api//envoy/config/endpoint/v3:pkg_cc_proto",
     ],
 )

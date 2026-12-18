@@ -33,7 +33,8 @@ enum class RequestOutcome {
   // Not a request at all: an EVENT frame the server pushed.
   Event,
 };
-// "response", "local_reply", "superseded", "connection_closed", "event".
+// "response", "local_reply", "superseded", "connection_closed", "event". (The access log prints
+// "proxy_event" for an event the filter made itself.)
 const char* requestOutcomeName(RequestOutcome outcome);
 
 /**
@@ -80,6 +81,9 @@ struct RequestRecord {
   std::string prepared_id_;
   // The response is not the one the server sent: topology rewriting replaced it.
   bool topology_rewritten_{false};
+  // An EVENT the filter made itself, to tell the client about a node sooner than the server
+  // does.
+  bool proxy_event_{false};
   RequestOutcome outcome_{RequestOutcome::Response};
 
   // From the first byte of the request to the last byte of the response, as the filter saw them.

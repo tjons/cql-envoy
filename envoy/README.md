@@ -13,24 +13,28 @@ Nothing in this directory is posted upstream.
 There is no Envoy build on the dev machine; Envoy is read at
 `3509bdc5a7285b6c74948699fdec1c43e39d3bb6` and compiled on the build VM.
 
-- **The skeleton and topology rewriting** (commit `d24994e`) built on the VM and passed there:
-  114 tests in six targets, the contrib binary, `--mode validate` on `examples/envoy.yaml`.
-- **Observability** (request records, latency histograms, the new stats, the access log,
-  connection metadata) has not been compiled against Envoy yet. Locally, with clang 18 and
-  libc++:
-  - `cql_requests.{h,cc}`, `cql_session.{h,cc}`, `cql_topology_config.{h,cc}` and
-    `test/cql_test_utils.{h,cc}` use no Envoy type and compile with Envoy's warning flags.
+- **The skeleton, topology rewriting and observability** built on the VM and passed there, and
+  ran end to end with the four drivers (`bench/results/2026-12-17-vm-e2e/`).
+- **Since then, not compiled against Envoy yet:** nodes from service discovery, node events,
+  routing by local address, the reset on connect failure, the internode address mode for gocql,
+  the extra statistics. Locally, with clang 18 and libc++:
+  - `cql_requests`, `cql_node_map`, `cql_session`, `cql_topology_config` and
+    `test/cql_test_utils` use no Envoy type and compile with Envoy's warning flags.
   - `cql_filter.cc` and `cql_access_log.cc` compile against hand-written stand-ins for the Envoy
     types they use.
-  - `test/cql_requests_test.cc` and `test/cql_topology_test.cc` use only a small part of
-    googletest and the filter harness, so they run locally against those stand-ins: 16 and 13
-    tests pass. The stand-in access logger calls the real command parser but not Envoy's
-    formatter.
-  - The fixture replays still pass with records switched on: 212 connections observed and
-    rebuilt, 205 replayed in mirrored mode.
-  - The config factory, the proto, the BUILD files, `cql_access_log_test.cc`,
-    `cql_access_log_integration_test.cc`, the Envoy side of `cql_filter_harness.h` and the
-    additions to `config_test.cc` are unverified.
+  - `test/cql_node_events_test.cc` (17 tests), `test/cql_requests_test.cc` (16) and
+    `test/cql_topology_test.cc` (13) use only a small part of googletest and the filter harness,
+    so they run locally against those stand-ins and pass.
+  - The fixture replays still pass: 212 connections observed and rebuilt, 205 replayed in
+    mirrored mode (gocql's now with advertised internode addresses).
+  - `cql_topology_watcher.{h,cc}` (the part that talks to the cluster manager, thread-local
+    storage and the main dispatcher), the factory, the proto, the BUILD files,
+    `cql_topology_watcher_test.cc`, `cql_discovery_integration_test.cc` and the additions to
+    `config_test.cc` are written from reading Envoy and have not been compiled at all.
+- **A fix from the VM run:** Envoy's own format commands (`%BYTES_RECEIVED%` and the rest)
+  register themselves from `//source/common/formatter:formatter_extension_lib`. The server
+  binary and the integration test library link it; unit tests have to ask for it, and two of
+  ours did not. The filter was not affected.
 
 ## Layout
 
@@ -41,6 +45,9 @@ This directory mirrors the Envoy tree; `overlay.sh` copies it into a checkout.
 | `overlay.sh` | Installs everything into an Envoy checkout |
 | `api/contrib/envoy/extensions/filters/network/cql_proxy/v3alpha/` | Config proto and its BUILD |
 | `contrib/cql_proxy/filters/network/source/cql_requests.{h,cc}` | The record of a request, the table of those in flight, the scanner for fields in streamed bodies; Envoy-independent |
+| `contrib/cql_proxy/filters/network/source/cql_node_map.{h,cc}` | The node map from a cluster's hosts, what clients were told about it, the node events; Envoy-independent |
+| `contrib/cql_proxy/filters/network/source/cql_node_events.h` | The per-thread hub where connections subscribe to node changes |
+| `contrib/cql_proxy/filters/network/source/cql_topology_watcher.{h,cc}` | Watches the cluster that holds the nodes; owns the shared topology state |
 | `contrib/cql_proxy/filters/network/source/cql_session.{h,cc}` | Protocol state of one connection; Envoy-independent |
 | `contrib/cql_proxy/filters/network/source/cql_topology_config.{h,cc}` | Checks a topology and builds the rewriter's snapshot; the only code that knows the snapshot API |
 | `contrib/cql_proxy/filters/network/source/cql_access_log.{h,cc}` | The `%CQL_...%` access log commands |
@@ -49,8 +56,9 @@ This directory mirrors the Envoy tree; `overlay.sh` copies it into a checkout.
 | `contrib/cql_proxy/filters/network/test/` | Unit, config and integration tests |
 | `third_party/cql/BUILD` | Bazel targets for `codec/`, `topology/`, `analyzer/` (sources copied in by the overlay) |
 | `docs/root/configuration/listeners/network_filters/cql_proxy_filter.rst` | Envoy docs page |
-| `examples/envoy.yaml` | Mirrored-mode config for the local test bed |
-| `examples/render-testbed-config.sh` | Renders that config with the host ids of the running test bed |
+| `examples/envoy.yaml` | Mirrored-mode config for the local test bed, nodes listed |
+| `examples/envoy-eds.yaml`, `examples/eds/cassandra.yaml` | The same with the nodes from file-based EDS: one listener, one cluster |
+| `examples/render-testbed-config.sh` | Renders those three with the host ids of the running test bed |
 | `examples/proxied-topology.tmpl` | The topology block for `scripts/proxied.sh` (`TOPOLOGY_TEMPLATE`) |
 
 ## Overlay
@@ -101,12 +109,13 @@ envoy-build run 'bazel build //third_party/cql/...'
 envoy-build run 'bazel build //contrib/cql_proxy/filters/network/source:config'
 
 # 3. unit and config tests
-envoy-build run 'bazel test --test_output=errors //contrib/cql_proxy/filters/network/test:cql_requests_test //contrib/cql_proxy/filters/network/test:cql_access_log_test //contrib/cql_proxy/filters/network/test:cql_topology_test //contrib/cql_proxy/filters/network/test:cql_filter_test //contrib/cql_proxy/filters/network/test:config_test'
+envoy-build run 'bazel test --test_output=errors //contrib/cql_proxy/filters/network/test:cql_node_events_test //contrib/cql_proxy/filters/network/test:cql_topology_watcher_test //contrib/cql_proxy/filters/network/test:cql_requests_test //contrib/cql_proxy/filters/network/test:cql_access_log_test //contrib/cql_proxy/filters/network/test:cql_topology_test //contrib/cql_proxy/filters/network/test:cql_filter_test //contrib/cql_proxy/filters/network/test:config_test'
 
-# 4. integration tests: pass-through, the §3 experiment, mirrored mode, the access log
-envoy-build run 'bazel test --test_output=errors //contrib/cql_proxy/filters/network/test:cql_integration_test //contrib/cql_proxy/filters/network/test:cql_reject_integration_test //contrib/cql_proxy/filters/network/test:cql_topology_integration_test //contrib/cql_proxy/filters/network/test:cql_access_log_integration_test'
+# 4. integration tests: pass-through, the §3 experiment, mirrored mode, the access log, EDS
+envoy-build run 'bazel test --test_output=errors //contrib/cql_proxy/filters/network/test:cql_integration_test //contrib/cql_proxy/filters/network/test:cql_reject_integration_test //contrib/cql_proxy/filters/network/test:cql_topology_integration_test //contrib/cql_proxy/filters/network/test:cql_access_log_integration_test //contrib/cql_proxy/filters/network/test:cql_discovery_integration_test'
 
-# 5. the contrib binary; then check envoy/examples/envoy.yaml with it (--mode validate)
+# 5. the contrib binary; then check envoy/examples/envoy.yaml and envoy-eds.yaml with it
+#    (--mode validate; envoy-eds.yaml needs examples/eds/cassandra.yaml at /etc/envoy/eds/)
 envoy-build run 'bazel build //contrib/exe:envoy-static'
 ```
 
@@ -215,6 +224,72 @@ not be able to reach, or nodes it is not meant to see, so it never passes:
 **Stats** are listed in the docs page: results rewritten, rows dropped (hidden, unknown), events
 rewritten and dropped, `port_not_conveyed`, `local_unmapped`, `unfiltered`, failures, overflow,
 legacy-only clients (and those of them that cannot reach every node), buffers owned.
+
+## Nodes from service discovery
+
+`topology.endpoint_metadata` with `topology.cluster` (docs page: "Nodes from service
+discovery"). The node map is read from the cluster's hosts as Envoy has them, so static
+endpoints, DNS, file EDS and gRPC EDS are one case, on any platform.
+
+**Arrangement.** One cluster holds every node. Recommended: that cluster is the only one, with
+the node metadata under `envoy.lb` and a subset selector on `host_id`; one wildcard listener;
+`route_by_local_address`, which makes the filter set `envoy.lb {host_id}` as dynamic metadata
+for connections to a node's address (tcp_proxy merges that into what it asks the load balancer
+for). Adding a node is then an EDS update and an address on the host, nothing in LDS. A listener
+and cluster per node, as in `examples/envoy.yaml`, still works and is what address translation
+in front of Envoy needs; the topology's `cluster` is then the contact cluster.
+
+**Threading.** `TopologyWatcher` lives on the main thread. The cluster manager keeps a copy of
+every cluster's host set per thread, the main thread included, and runs the member-update
+callbacks of that copy on that thread for every change: hosts added or removed, health,
+metadata. The watcher listens to the main thread's copy (and to cluster add, update and
+removal, since a cluster can come from CDS after the listener and be replaced), builds the
+`NodeMap` there, and
+- swaps a new snapshot into the shared `TopologyState` with `setSnapshot()`, which is
+  thread-safe by design (immutable snapshot, swapped under a lock);
+- after `node_events.delay`, posts the changes to a `NodeEventHub` on every worker through a
+  thread-local slot. A connection subscribes to its own thread's hub when its client sends
+  `REGISTER`, and is called on its own thread.
+One watcher serves all filter chains with an equal `Topology` message (the registry singleton
+that already shared the state).
+
+**Bad updates.** One bad endpoint is left out; a set that makes no map is not applied (see the
+docs page). Both are counted under `cql_topology.<cluster>.`.
+
+## Node health and events
+
+Docs page: "Node health and events". In short: host health of the topology's cluster becomes
+`STATUS_CHANGE`, membership of the node map becomes `TOPOLOGY_CHANGE`, for clients that
+registered, written with the local-reply machinery at the next frame boundary of the server's
+stream (v5: in a segment of its own, compressed if the connection is).
+
+- **Address of an event:** one function, `syntheticEventEndpoint()` in `cql_node_map.cc`. It
+  mirrors what the tracker does to the server's events on the same connection.
+- **Per driver.** Java, Python, Node.js: `DOWN`/`UP`/`NEW_NODE`/`REMOVED_NODE` with the
+  advertised address and port; these drivers act on them at once (Java ignores a `DOWN` while it
+  still has a connection to the node). gocql: its connections get the internode columns
+  advertised, so its own connect-failure detection works (about 0.1 s with a reset) and events
+  carry the advertised address; an event alone takes gocql 1 s (its debounce), `UP` 11 s (it
+  waits 10 s after any `UP`), and without an `UP` event it retries a down host only every 60 s,
+  so the `UP` matters most.
+- **Duplicates.** Per connection the session remembers what the client was last told about
+  each node and by whom. The server's event is dropped if it repeats what the proxy said; the
+  proxy's is not sent if it repeats what anyone said. Anything that differs passes.
+- **Not flapping.** `node_events.delay` (100 ms) on the main thread; beyond that the health
+  checker's thresholds. Envoy's `update_merge_window` (1 s by default) delays health changes on
+  their way to the per-thread host sets and should be 0 for this.
+- **A reset, not a FIN.** `reset_until_upstream_responds`: SO_LINGER 0 on the client's socket
+  from `onNewConnection()` until the first `onWrite()`. tcp_proxy closes with `NoFlush` when it
+  has no healthy host (`maybeTunnel` fails in `onNewConnection`) and when the connect fails
+  (`onConnectMaxAttempts`), which is an orderly close; with the option set the kernel turns it
+  into a reset. An upstream reset on an established connection is passed on as a reset by
+  tcp_proxy itself (`AbortReset`); an upstream FIN as a FIN.
+- **Not done:** a `DOWN` written on a control connection whose own node just died. tcp_proxy
+  closes that connection when the upstream goes, before any health check has failed. The driver
+  sees its control connection end and gets a reset when it reconnects to that node.
+- **Later, perhaps:** a health checker that sends `OPTIONS` and expects `SUPPORTED` would
+  notice a node whose port is open but which does not answer. A TCP check is enough for a dead
+  process or host.
 
 ## What else the filter does
 

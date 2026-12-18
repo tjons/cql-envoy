@@ -3,7 +3,7 @@
 # port, next to a contact address. Rendered by envoy/examples/render-testbed-config.sh; the host
 # ids are those of one particular build of the test bed, so render it again for yours.
 #
-#   172.30.42.50:9042   the contact address, balanced over all nodes
+#   172.30.42.50:9042   the contact address
 #   172.30.42.51:9042   node 1 (172.30.42.11, host_id cbdb6f16-e759-4b1d-8cac-5c0513964d9a)
 #   172.30.42.52:9042   node 2 (172.30.42.12, host_id 92d54e83-b2fd-4a95-9f95-4ce7542c9ee6)
 #   172.30.42.53:9042   node 3 (172.30.42.13, host_id fafdfaff-fb57-4ce7-8de0-e13808e9b4f0)
@@ -18,17 +18,36 @@
 # connection from the upstream host tcp_proxy picked (native_address below), and from the
 # listener address the client used.
 #
-# Open problem (PLAN.md section 4.4): a driver keeps the contact address as the endpoint of
-# whichever node its control connection reached, so with a balanced contact address that node's
-# pool may land on other nodes. Listing the node addresses as contact points avoids it.
+# The contact address. Every driver takes the contact address for the address of whichever node
+# its control connection reached, and opens that node's pool there too. So all connections of
+# one client to the contact address have to reach one node: the node is chosen by a hash of the
+# client's address (hash_policy on tcp_proxy, lb_policy MAGLEV on the cluster). A node that
+# fails its health check leaves the hash table; its clients move to another node and back when
+# it returns. Listing the node addresses as contact points avoids the matter altogether.
 #
-# Stats: curl -s 172.30.42.50:9901/stats | grep '^cql\.'
+# Stats: curl -s 172.30.42.50:9901/stats | grep '^cql'
 # Per-request access log: Envoy's standard output (access_log under each cql_proxy).
 admin:
   address:
     socket_address:
       address: 0.0.0.0
       port_value: 9901
+
+stats_config:
+  stats_tags:
+  # cql.<stat_prefix>.<name> becomes <name> with the tag cql_stat_prefix, so that Prometheus
+  # sees envoy_cql_request_total{cql_stat_prefix="contact"} and not one metric family per
+  # listener. A stat_prefix must not contain a dot.
+  - tag_name: cql_stat_prefix
+    regex: '^cql\.((.*?)\.)'
+  # The latency histograms are in microseconds; Envoy's default buckets are made for
+  # milliseconds and would stop at 3.6 s. These run from 50 us to 30 s.
+  histogram_bucket_settings:
+  - match:
+      safe_regex:
+        regex: '^cql\..*_time$'
+    buckets: [50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000,
+              1000000, 2500000, 5000000, 10000000, 30000000]
 
 static_resources:
   listeners:
@@ -48,6 +67,11 @@ static_resources:
           # The default is 256 MiB, the limit of the protocol. Keep it in line with
           # native_transport_max_frame_size of the cluster.
           max_frame_size: 16777216
+          # A client that is sent to a node that is down gets a TCP reset, as from a dead node
+          # it connected to directly, not an orderly close in the middle of its handshake.
+          # Drivers tell the two apart (gocql gives up on the host at once after a reset and
+          # retries for three seconds after an orderly close).
+          reset_until_upstream_responds: true
           # One line per CQL request on Envoy's standard output; remove it to switch per-request
           # logging off. The %CQL_...% commands are the filter's, the others are Envoy's and
           # describe the connection.
@@ -67,6 +91,9 @@ static_resources:
             mode: MIRRORED
             contact_address: "172.30.42.50"
             contact_port: 9042
+            # The cluster with every node: its health checks tell the filter which nodes are
+            # down, and the filter tells registered clients.
+            cluster: cassandra_contact
             static_nodes:
               nodes:
               - host_id: cbdb6f16-e759-4b1d-8cac-5c0513964d9a
@@ -89,6 +116,9 @@ static_resources:
           "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
           stat_prefix: cql_contact
           cluster: cassandra_contact
+          # One node per client address.
+          hash_policy:
+          - source_ip: {}
   - name: cql_node1
     address:
       socket_address:
@@ -105,6 +135,11 @@ static_resources:
           # The default is 256 MiB, the limit of the protocol. Keep it in line with
           # native_transport_max_frame_size of the cluster.
           max_frame_size: 16777216
+          # A client that is sent to a node that is down gets a TCP reset, as from a dead node
+          # it connected to directly, not an orderly close in the middle of its handshake.
+          # Drivers tell the two apart (gocql gives up on the host at once after a reset and
+          # retries for three seconds after an orderly close).
+          reset_until_upstream_responds: true
           # One line per CQL request on Envoy's standard output; remove it to switch per-request
           # logging off. The %CQL_...% commands are the filter's, the others are Envoy's and
           # describe the connection.
@@ -124,6 +159,9 @@ static_resources:
             mode: MIRRORED
             contact_address: "172.30.42.50"
             contact_port: 9042
+            # The cluster with every node: its health checks tell the filter which nodes are
+            # down, and the filter tells registered clients.
+            cluster: cassandra_contact
             static_nodes:
               nodes:
               - host_id: cbdb6f16-e759-4b1d-8cac-5c0513964d9a
@@ -162,6 +200,11 @@ static_resources:
           # The default is 256 MiB, the limit of the protocol. Keep it in line with
           # native_transport_max_frame_size of the cluster.
           max_frame_size: 16777216
+          # A client that is sent to a node that is down gets a TCP reset, as from a dead node
+          # it connected to directly, not an orderly close in the middle of its handshake.
+          # Drivers tell the two apart (gocql gives up on the host at once after a reset and
+          # retries for three seconds after an orderly close).
+          reset_until_upstream_responds: true
           # One line per CQL request on Envoy's standard output; remove it to switch per-request
           # logging off. The %CQL_...% commands are the filter's, the others are Envoy's and
           # describe the connection.
@@ -181,6 +224,9 @@ static_resources:
             mode: MIRRORED
             contact_address: "172.30.42.50"
             contact_port: 9042
+            # The cluster with every node: its health checks tell the filter which nodes are
+            # down, and the filter tells registered clients.
+            cluster: cassandra_contact
             static_nodes:
               nodes:
               - host_id: cbdb6f16-e759-4b1d-8cac-5c0513964d9a
@@ -219,6 +265,11 @@ static_resources:
           # The default is 256 MiB, the limit of the protocol. Keep it in line with
           # native_transport_max_frame_size of the cluster.
           max_frame_size: 16777216
+          # A client that is sent to a node that is down gets a TCP reset, as from a dead node
+          # it connected to directly, not an orderly close in the middle of its handshake.
+          # Drivers tell the two apart (gocql gives up on the host at once after a reset and
+          # retries for three seconds after an orderly close).
+          reset_until_upstream_responds: true
           # One line per CQL request on Envoy's standard output; remove it to switch per-request
           # logging off. The %CQL_...% commands are the filter's, the others are Envoy's and
           # describe the connection.
@@ -238,6 +289,9 @@ static_resources:
             mode: MIRRORED
             contact_address: "172.30.42.50"
             contact_port: 9042
+            # The cluster with every node: its health checks tell the filter which nodes are
+            # down, and the filter tells registered clients.
+            cluster: cassandra_contact
             static_nodes:
               nodes:
               - host_id: cbdb6f16-e759-4b1d-8cac-5c0513964d9a
@@ -264,8 +318,8 @@ static_resources:
   clusters:
   - name: cassandra_contact
     type: STATIC
-    connect_timeout: 5s
-    lb_policy: ROUND_ROBIN
+    connect_timeout: 1s
+    lb_policy: MAGLEV
     load_assignment:
       cluster_name: cassandra_contact
       endpoints:
@@ -285,9 +339,28 @@ static_resources:
               socket_address:
                 address: 172.30.42.13
                 port_value: 9042
+    # A TCP connect every 250 ms. Two failures in a row take a node out (0.25 to 0.5 s after it
+    # stops answering, plus the filter's node_events delay of 0.1 s), one success brings it back.
+    # A node that only fails a check now and then is the business of these thresholds.
+    health_checks:
+    - timeout: 0.25s
+      interval: 0.25s
+      no_traffic_interval: 0.25s
+      unhealthy_threshold: 2
+      healthy_threshold: 1
+      tcp_health_check: {}
+    # Connections to a node that fails its health check are closed, also those that would
+    # otherwise hang on a node that died without closing them.
+    close_connections_on_host_health_failure: true
+    common_lb_config:
+      # Never fall back to "all hosts" when most are down: a connection for a node that is
+      # down is refused at once instead.
+      healthy_panic_threshold: { value: 0 }
+      # A health change is acted on when it happens, not up to a second later.
+      update_merge_window: 0s
   - name: cassandra_node1
     type: STATIC
-    connect_timeout: 5s
+    connect_timeout: 1s
     load_assignment:
       cluster_name: cassandra_node1
       endpoints:
@@ -297,9 +370,28 @@ static_resources:
               socket_address:
                 address: 172.30.42.11
                 port_value: 9042
+    # A TCP connect every 250 ms. Two failures in a row take a node out (0.25 to 0.5 s after it
+    # stops answering, plus the filter's node_events delay of 0.1 s), one success brings it back.
+    # A node that only fails a check now and then is the business of these thresholds.
+    health_checks:
+    - timeout: 0.25s
+      interval: 0.25s
+      no_traffic_interval: 0.25s
+      unhealthy_threshold: 2
+      healthy_threshold: 1
+      tcp_health_check: {}
+    # Connections to a node that fails its health check are closed, also those that would
+    # otherwise hang on a node that died without closing them.
+    close_connections_on_host_health_failure: true
+    common_lb_config:
+      # Never fall back to "all hosts" when most are down: a connection for a node that is
+      # down is refused at once instead.
+      healthy_panic_threshold: { value: 0 }
+      # A health change is acted on when it happens, not up to a second later.
+      update_merge_window: 0s
   - name: cassandra_node2
     type: STATIC
-    connect_timeout: 5s
+    connect_timeout: 1s
     load_assignment:
       cluster_name: cassandra_node2
       endpoints:
@@ -309,9 +401,28 @@ static_resources:
               socket_address:
                 address: 172.30.42.12
                 port_value: 9042
+    # A TCP connect every 250 ms. Two failures in a row take a node out (0.25 to 0.5 s after it
+    # stops answering, plus the filter's node_events delay of 0.1 s), one success brings it back.
+    # A node that only fails a check now and then is the business of these thresholds.
+    health_checks:
+    - timeout: 0.25s
+      interval: 0.25s
+      no_traffic_interval: 0.25s
+      unhealthy_threshold: 2
+      healthy_threshold: 1
+      tcp_health_check: {}
+    # Connections to a node that fails its health check are closed, also those that would
+    # otherwise hang on a node that died without closing them.
+    close_connections_on_host_health_failure: true
+    common_lb_config:
+      # Never fall back to "all hosts" when most are down: a connection for a node that is
+      # down is refused at once instead.
+      healthy_panic_threshold: { value: 0 }
+      # A health change is acted on when it happens, not up to a second later.
+      update_merge_window: 0s
   - name: cassandra_node3
     type: STATIC
-    connect_timeout: 5s
+    connect_timeout: 1s
     load_assignment:
       cluster_name: cassandra_node3
       endpoints:
@@ -321,3 +432,22 @@ static_resources:
               socket_address:
                 address: 172.30.42.13
                 port_value: 9042
+    # A TCP connect every 250 ms. Two failures in a row take a node out (0.25 to 0.5 s after it
+    # stops answering, plus the filter's node_events delay of 0.1 s), one success brings it back.
+    # A node that only fails a check now and then is the business of these thresholds.
+    health_checks:
+    - timeout: 0.25s
+      interval: 0.25s
+      no_traffic_interval: 0.25s
+      unhealthy_threshold: 2
+      healthy_threshold: 1
+      tcp_health_check: {}
+    # Connections to a node that fails its health check are closed, also those that would
+    # otherwise hang on a node that died without closing them.
+    close_connections_on_host_health_failure: true
+    common_lb_config:
+      # Never fall back to "all hosts" when most are down: a connection for a node that is
+      # down is refused at once instead.
+      healthy_panic_threshold: { value: 0 }
+      # A health change is acted on when it happens, not up to a second later.
+      update_merge_window: 0s

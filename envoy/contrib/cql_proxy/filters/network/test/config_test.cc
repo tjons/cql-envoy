@@ -2,12 +2,15 @@
 #include <string>
 #include <vector>
 
+#include "envoy/config/core/v3/base.pb.h"
 #include "envoy/registry/registry.h"
 
 #include "source/common/buffer/buffer_impl.h"
 
+#include "test/common/upstream/utility.h"
 #include "test/mocks/network/mocks.h"
 #include "test/mocks/server/factory_context.h"
+#include "test/mocks/upstream/cluster_manager.h"
 #include "test/test_common/utility.h"
 
 #include "contrib/cql_proxy/filters/network/source/config.h"
@@ -140,7 +143,8 @@ access_log_options:
   EXPECT_EQ(Network::FilterStatus::Continue, filter->onWrite(error, false));
   ASSERT_EQ(1, written.size());
   // The consistency level is read from requests because there is a logger.
-  EXPECT_EQ("QUERY 1 ONE Overloaded -\n", written[0]);
+  // %BYTES_RECEIVED% is Envoy's own command and reads the connection.
+  EXPECT_EQ("QUERY 1 ONE Overloaded 0\n", written[0]);
 }
 
 // A format with a command nobody knows is refused when the configuration is loaded.
@@ -285,6 +289,97 @@ topology:
               *other->config()->sessionOptions().event_addresses_);
 }
 
+// The nodes can come from the endpoints of a cluster instead of the configuration.
+TEST(CqlProxyConfigTest, NodesFromEndpointMetadata) {
+  NiceMock<Server::Configuration::MockFactoryContext> context;
+  Upstream::MockClusterManager& cluster_manager = context.server_factory_context_.cluster_manager_;
+  cluster_manager.initializeThreadLocalClusters({"cassandra"});
+  const auto host = [&](const std::string& address, const std::string& host_id,
+                        const std::string& advertised) {
+    return Upstream::makeTestHost(
+        cluster_manager.thread_local_cluster_.cluster_.info_, "tcp://" + address + ":9042",
+        TestUtility::parseYaml<envoy::config::core::v3::Metadata>(
+            "filter_metadata: { envoy.lb: { node: " + host_id + ", at: " + advertised + " } }"));
+  };
+  Upstream::MockPrioritySet& priority_set =
+      cluster_manager.thread_local_cluster_.cluster_.priority_set_;
+  priority_set.getMockHostSet(0)->hosts_ = {
+      host("10.0.0.1", "11111111-1111-1111-1111-111111111111", "192.0.2.11"),
+      host("10.0.0.2", "22222222-2222-2222-2222-222222222222", "192.0.2.12")};
+
+  const std::string yaml = R"EOF(
+topology:
+  mode: MIRRORED
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  cluster: cassandra
+  endpoint_metadata:
+    metadata_namespace: envoy.lb
+    host_id_key: node
+    address_key: at
+  route_by_local_address: true
+  internode_address_mode: INTERNODE_ADVERTISE
+  node_events:
+    delay: 0.25s
+)EOF";
+  std::shared_ptr<CqlFilter> filter = createFilter("stat_prefix: contact" + yaml, context);
+  ASSERT_NE(nullptr, filter);
+  const std::shared_ptr<cql::topology::TopologyState> state = filter->config()->topologyState();
+  ASSERT_NE(nullptr, state);
+  // The cluster's hosts are the nodes.
+  EXPECT_EQ(2, state->snapshot()->nodes().size());
+  const auto node =
+      state->snapshot()->findByNative(*cql::topology::IpAddress::parse("10.0.0.2"), 9042);
+  ASSERT_TRUE(node.has_value());
+  EXPECT_EQ("192.0.2.12", state->snapshot()->find(*node)->address.toString());
+  EXPECT_EQ(9042, state->snapshot()->find(*node)->port);
+  // Connections are routed by the key the hosts carry their host_id under.
+  EXPECT_EQ("node", filter->config()->lbMetadataKey());
+  ASSERT_TRUE(filter->config()->sessionOptions().internode_addresses_.has_value());
+  EXPECT_TRUE(cql::topology::InternodeAddressMode::Advertise ==
+              *filter->config()->sessionOptions().internode_addresses_);
+  // There is a hub for connections to subscribe to.
+  EXPECT_NE(nullptr, filter->config()->nodeEventHub());
+
+  // A second filter chain with the same topology shares the state, and with it the watch.
+  std::shared_ptr<CqlFilter> second = createFilter("stat_prefix: node1" + yaml, context);
+  ASSERT_NE(nullptr, second);
+  EXPECT_EQ(state, second->config()->topologyState());
+  EXPECT_EQ(filter->config()->nodeEventHub(), second->config()->nodeEventHub());
+
+  // The cluster changes: so does what both show to clients.
+  priority_set.getMockHostSet(0)->hosts_.push_back(
+      host("10.0.0.3", "33333333-3333-3333-3333-333333333333", "192.0.2.13"));
+  priority_set.runUpdateCallbacks(0, {}, {});
+  EXPECT_EQ(3, state->snapshot()->nodes().size());
+  EXPECT_NE(nullptr, TestUtility::findCounter(context.server_factory_context_.store_,
+                                              "cql_topology.cassandra.snapshot_updated"));
+
+  // Static nodes can name a cluster too, for the health of the nodes only; events can be
+  // switched off.
+  std::shared_ptr<CqlFilter> listed = createFilter(R"EOF(
+stat_prefix: listed
+reset_until_upstream_responds: true
+topology:
+  mode: MIRRORED
+  contact_address: 192.0.2.10
+  contact_port: 9042
+  cluster: cassandra
+  node_events: {disabled: true}
+  static_nodes:
+    nodes:
+    - {host_id: 11111111-1111-1111-1111-111111111111, address: 192.0.2.11, port: 9042,
+       native_address: 10.0.0.1}
+)EOF",
+                                                   context);
+  ASSERT_NE(nullptr, listed);
+  EXPECT_EQ(1, listed->config()->topologyState()->snapshot()->nodes().size());
+  EXPECT_EQ(nullptr, listed->config()->nodeEventHub());
+  EXPECT_EQ("", listed->config()->lbMetadataKey());
+  EXPECT_TRUE(listed->config()->resetUntilUpstreamResponds());
+  EXPECT_FALSE(filter->config()->resetUntilUpstreamResponds());
+}
+
 // One address with a port per node can be configured too, for fleets of Python and Java
 // clients. gocql and the Node.js driver cannot use it, so it can be refused.
 TEST(CqlProxyConfigTest, PortPerNodeTopology) {
@@ -377,12 +472,23 @@ TEST(CqlProxyConfigTest, InvalidTopologies) {
     - {host_id: 22222222-2222-2222-2222-222222222222, address: 192.0.2.11, port: 9042}
 )EOF",
        "more than one node"},
-      {"nodes from endpoint metadata", R"EOF(
+      {"nodes from endpoint metadata without a cluster", R"EOF(
   contact_address: 192.0.2.10
   contact_port: 9042
   endpoint_metadata: {}
 )EOF",
-       "endpoint_metadata is not implemented"},
+       "endpoint_metadata needs cluster"},
+      {"no source of nodes", R"EOF(
+  contact_address: 192.0.2.10
+  contact_port: 9042
+)EOF",
+       "needs static_nodes or endpoint_metadata"},
+      {"nodes from endpoint metadata without a contact address", R"EOF(
+  contact_port: 9042
+  cluster: cassandra
+  endpoint_metadata: {}
+)EOF",
+       "is not an IPv4 or IPv6 address"},
   };
   NiceMock<Server::Configuration::MockFactoryContext> context;
   CqlProxyConfigFactory factory;

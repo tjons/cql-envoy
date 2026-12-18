@@ -2,10 +2,14 @@
 
 #include <utility>
 
+#include "envoy/common/platform.h"
+#include "envoy/network/socket.h"
+
 #include "source/common/buffer/buffer_impl.h"
 #include "source/common/protobuf/utility.h"
 
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "contrib/cql_proxy/filters/network/source/cql_access_log.h"
 
 namespace Envoy {
@@ -18,6 +22,9 @@ namespace {
 constexpr absl::string_view DecodeErrorDetails = "cql_proxy_decode_error";
 constexpr absl::string_view TopologyOverflowDetails = "cql_proxy_topology_overflow";
 constexpr absl::string_view TopologyUnownedDetails = "cql_proxy_topology_unowned";
+constexpr absl::string_view UnknownLocalAddressDetails = "cql_proxy_unknown_local_address";
+// Namespace of the metadata that tcp_proxy hands to the load balancer.
+constexpr char LbMetadataNamespace[] = "envoy.lb";
 // Namespace of the connection's dynamic metadata.
 constexpr char MetadataNamespace[] = "envoy.filters.network.cql_proxy";
 
@@ -28,15 +35,21 @@ CqlFilterConfig::CqlFilterConfig(const Options& options, Stats::Scope& scope,
     : session_options_(options.session_), stats_(generateStats(options.stat_prefix_, scope)),
       time_source_(time_source), access_logs_(options.access_logs_),
       log_errors_only_(options.log_errors_only_), log_min_duration_(options.log_min_duration_),
-      log_sample_one_in_(options.log_sample_one_in_) {}
+      log_sample_one_in_(options.log_sample_one_in_), node_events_(options.node_events_),
+      lb_metadata_key_(options.lb_metadata_key_),
+      reset_until_upstream_responds_(options.reset_until_upstream_responds_) {}
 
 CqlFilter::CqlFilter(CqlFilterConfigSharedPtr config)
     : config_(std::move(config)), session_(config_->sessionOptions(), *this) {}
 
 CqlFilter::~CqlFilter() {
+  if (subscribed_hub_ != nullptr) {
+    subscribed_hub_->unsubscribe(*this);
+  }
   if (!connected_) {
     return;
   }
+  endHandshake();
   CqlProxyStats& stats = config_->stats();
   stats.cx_active_.dec();
   switch (active_version_) {
@@ -89,6 +102,11 @@ void CqlFilter::onEvent(Network::ConnectionEvent event) {
     return;
   }
   closed_ = true;
+  endHandshake();
+  if (subscribed_hub_ != nullptr) {
+    subscribed_hub_->unsubscribe(*this);
+    subscribed_hub_ = nullptr;
+  }
   // Requests still in flight end here, each with its own log entry.
   takeTime();
   session_.finish();
@@ -155,7 +173,67 @@ Network::FilterStatus CqlFilter::onNewConnection() {
   }
   config_->stats().cx_total_.inc();
   config_->stats().cx_active_.inc();
+  config_->stats().cx_handshaking_.inc();
+  handshaking_ = true;
+  if (config_->resetUntilUpstreamResponds()) {
+    // tcp_proxy, which runs next, closes the connection if there is no node to connect to, and
+    // later if the connect fails. Either way the client is to see a reset.
+    setResetOnClose(true);
+  }
+  if (!config_->lbMetadataKey().empty() && config_->topologyState() != nullptr) {
+    return routeByLocalAddress();
+  }
   return Network::FilterStatus::Continue;
+}
+
+Network::FilterStatus CqlFilter::routeByLocalAddress() {
+  Network::Connection& connection = read_callbacks_->connection();
+  const std::string node = session_.listenerNode();
+  if (!node.empty()) {
+    // The client dialled this node's address. tcp_proxy, which runs after this filter, merges
+    // envoy.lb metadata of the connection into what it asks the load balancer for; a cluster
+    // with a subset selector on this key then offers that node's endpoint and no other.
+    Protobuf::Struct metadata;
+    (*metadata.mutable_fields())[config_->lbMetadataKey()].set_string_value(node);
+    connection.streamInfo().setDynamicMetadata(LbMetadataNamespace, metadata);
+    return Network::FilterStatus::Continue;
+  }
+  const Network::Address::InstanceConstSharedPtr& local =
+      connection.connectionInfoProvider().localAddress();
+  const std::shared_ptr<const cql::topology::TopologySnapshot> snapshot =
+      config_->topologyState()->snapshot();
+  if (local != nullptr && local->ip() != nullptr && snapshot != nullptr &&
+      isContactEndpoint(*snapshot, local->ip()->addressAsString(), local->ip()->port())) {
+    // The contact endpoint: any node will do.
+    return Network::FilterStatus::Continue;
+  }
+  // An address that is nobody's: a node that has left the map, most likely. Sending the client
+  // to some other node would have it take that one for the node it asked for.
+  config_->stats().cx_unknown_local_address_.inc();
+  ENVOY_CONN_LOG(debug,
+                 "cql_proxy: closing the connection: its local address is not an endpoint "
+                 "of the topology",
+                 connection);
+  connection.streamInfo().setConnectionTerminationDetails(UnknownLocalAddressDetails);
+  // With a reset: that is what a client gets from a node that is not there.
+  connection.close(Network::ConnectionCloseType::AbortReset);
+  return Network::FilterStatus::StopIteration;
+}
+
+void CqlFilter::setResetOnClose(bool reset) {
+  if (reset_on_close_ == reset) {
+    return;
+  }
+  // SO_LINGER with a timeout of 0 makes close() send a reset and drop what was not sent yet,
+  // whoever calls it; it is how Envoy itself implements ConnectionCloseType::AbortReset.
+  struct linger linger;
+  linger.l_onoff = reset ? 1 : 0;
+  linger.l_linger = 0;
+  if (read_callbacks_->connection().setSocketOption(
+          ENVOY_MAKE_SOCKET_OPTION_NAME(SOL_SOCKET, SO_LINGER),
+          absl::Span<uint8_t>(reinterpret_cast<uint8_t*>(&linger), sizeof(linger)))) {
+    reset_on_close_ = reset;
+  }
 }
 
 bool CqlFilter::decode(cql::Direction direction, const Buffer::Instance& data) {
@@ -211,6 +289,11 @@ Network::FilterStatus CqlFilter::onWrite(Buffer::Instance& data, bool end_stream
   if (failed_) {
     data.drain(data.length());
     return Network::FilterStatus::StopIteration;
+  }
+  if (reset_on_close_ && data.length() > 0) {
+    // The node is there and has answered: from here on a close is an orderly one, so that
+    // whatever was written last still reaches the client.
+    setResetOnClose(false);
   }
   resolveUpstream();
   takeTime();
@@ -351,9 +434,61 @@ void CqlFilter::onSessionFailure() {
 }
 
 // SessionCallbacks
+void CqlFilter::onNodeChanges(const std::vector<NodeChange>& changes) {
+  if (closed_ || failed_ || read_callbacks_ == nullptr || write_callbacks_ == nullptr) {
+    return;
+  }
+  takeTime();
+  CqlProxyStats& stats = config_->stats();
+  bool queued = false;
+  for (const NodeChange& change : changes) {
+    switch (session_.queueNodeEvent(change)) {
+    case NodeEventResult::Queued:
+      stats.topology_events_synthesized_.inc();
+      queued = true;
+      break;
+    case NodeEventResult::Redundant:
+      stats.topology_events_synthesized_redundant_.inc();
+      break;
+    case NodeEventResult::NoAddress:
+      stats.topology_events_unaddressable_.inc();
+      break;
+    case NodeEventResult::NotRegistered:
+      break;
+    }
+  }
+  if (queued) {
+    // At once if the server's stream is between two frames, else with the server's next bytes
+    // that reach such a point: onWrite() takes them then.
+    sendLocalReplies();
+  }
+}
+
+void CqlFilter::onServerEventSuppressed(const cql::FrameHeader&) {
+  config_->stats().topology_events_suppressed_.inc();
+}
+
+void CqlFilter::onInternodeAddressMode(bool advertised) {
+  if (advertised && !internode_advertised_counted_) {
+    internode_advertised_counted_ = true;
+    config_->stats().topology_internode_advertised_.inc();
+  }
+}
+
+void CqlFilter::onPeerLookupRefused(const cql::FrameHeader&) {
+  config_->stats().topology_peer_lookups_refused_.inc();
+}
+
 void CqlFilter::onRequestFrame(const cql::FrameHeader& header) {
   CqlProxyStats& stats = config_->stats();
   stats.request_total_.inc();
+  if (header.is(cql::Opcode::Register) && subscribed_hub_ == nullptr && !closed_) {
+    // From now on the client listens for events; the proxy has some of its own to tell.
+    subscribed_hub_ = config_->nodeEventHub();
+    if (subscribed_hub_ != nullptr) {
+      subscribed_hub_->subscribe(*this);
+    }
+  }
   switch (static_cast<cql::Opcode>(header.opcode)) {
   case cql::Opcode::Startup:
     stats.request_startup_.inc();
@@ -460,6 +595,27 @@ void CqlFilter::onStartupAccepted(uint8_t version) {
     stats.compression_snappy_.inc();
     break;
   }
+  endHandshake();
+  if (!driver_counted_) {
+    driver_counted_ = true;
+    // By what the client calls itself in STARTUP, which is a hint and no more. A handful of
+    // names, so that the mix of drivers can be read without the access log.
+    const std::string& driver = session_.state().driver_name_;
+    const auto names = [&driver](const char* part) {
+      return driver.find(part) != std::string::npos;
+    };
+    if (names("gocql")) {
+      stats.driver_gocql_.inc();
+    } else if (names("Java")) {
+      stats.driver_java_.inc();
+    } else if (names("Python")) {
+      stats.driver_python_.inc();
+    } else if (names("Node")) {
+      stats.driver_nodejs_.inc();
+    } else {
+      stats.driver_other_.inc();
+    }
+  }
   ENVOY_CONN_LOG(debug, "cql_proxy: the server accepted protocol version {}",
                  read_callbacks_->connection(), static_cast<uint32_t>(version));
   publishMetadata();
@@ -477,7 +633,7 @@ void CqlFilter::onAuthResult(bool success) {
 
 void CqlFilter::onErrorResponse(const cql::FrameHeader&, int32_t code) {
   CqlProxyStats& stats = config_->stats();
-  // The codes that share a family counter below, one by one.
+  // By code, one counter each; they add up to response_error. The families follow below.
   switch (code) {
   case cql::ErrorCodes::Unavailable:
     stats.error_code_unavailable_.inc();
@@ -521,7 +677,26 @@ void CqlFilter::onErrorResponse(const cql::FrameHeader&, int32_t code) {
   case cql::ErrorCodes::AlreadyExists:
     stats.error_code_already_exists_.inc();
     break;
+  case cql::ErrorCodes::ServerError:
+    stats.error_code_server_error_.inc();
+    break;
+  case cql::ErrorCodes::ProtocolError:
+    stats.error_code_protocol_error_.inc();
+    break;
+  case cql::ErrorCodes::BadCredentials:
+    stats.error_code_bad_credentials_.inc();
+    break;
+  case cql::ErrorCodes::SyntaxError:
+    stats.error_code_syntax_error_.inc();
+    break;
+  case cql::ErrorCodes::Unauthorized:
+    stats.error_code_unauthorized_.inc();
+    break;
+  case cql::ErrorCodes::Unprepared:
+    stats.error_code_unprepared_.inc();
+    break;
   default:
+    stats.error_code_other_.inc();
     break;
   }
   switch (code) {
@@ -609,6 +784,13 @@ Stats::Histogram* CqlFilter::requestTimeHistogram(uint8_t opcode, bool upstream)
                     : &stats.request_auth_response_time_;
   default:
     return nullptr;
+  }
+}
+
+void CqlFilter::endHandshake() {
+  if (handshaking_) {
+    handshaking_ = false;
+    config_->stats().cx_handshaking_.dec();
   }
 }
 

@@ -62,10 +62,19 @@ node an address of its own, all on one port, next to a contact address that clie
   address ``peer`` are not changed.
 * Rows of nodes that are not listed are removed, so a client never learns of them.
 * ``TOPOLOGY_CHANGE`` and ``STATUS_CHANGE`` events are rewritten the same way; events for nodes
-  that are not listed, or whose address is not known yet, are dropped. gocql matches events
-  against the internode address, so it has to get events with the address the node sent. By
-  default the filter decides from the ``DRIVER_NAME`` of ``STARTUP``, which is only a hint; set
-  ``event_address_mode`` where the drivers are known.
+  that are not listed, or whose address is not known yet, are dropped.
+* gocql keys its hosts by the internode address (``peer``, and ``broadcast_address`` in
+  ``system.local``) and marks a host down by the address it connects to. On a gocql connection
+  those two columns therefore carry the node's advertised address as well
+  (``internode_address_mode``), if every node has an advertised address of its own; without
+  that, gocql never notices by itself that a node it reaches through the proxy is gone. Other
+  drivers get the columns unchanged: the Java driver sends ``peer`` back to Cassandra as a key.
+  On a connection with advertised internode addresses, a read of ``system.peers`` or
+  ``system.peers_v2`` with a ``WHERE`` clause is answered with an ``Invalid`` error, because the
+  key the client has is not an address Cassandra knows; gocql sends no such statement.
+* Which driver a connection belongs to is taken from the ``DRIVER_NAME`` of ``STARTUP``, which is
+  only a hint; set ``internode_address_mode`` and ``event_address_mode`` where the drivers are
+  known.
 * ``system.local`` carries the endpoint of the node the connection is bound to. The filter knows
   that node from the upstream host ``tcp_proxy`` connected to, if a listed node has that
   ``native_address``; else from the listener address the client connected to, if it is a node's
@@ -117,6 +126,174 @@ The rewrite steers drivers; it is not an access control boundary. ``SELECT JSON`
 computed address columns and other tables that expose addresses are not rewritten, and the
 internode addresses stay visible.
 
+.. _config_network_filters_cql_proxy_discovery:
+
+Nodes from service discovery
+----------------------------
+
+Instead of listing the nodes, ``endpoint_metadata`` takes them from the endpoints of ``cluster``,
+as Envoy knows them. Whatever fills the cluster decides which nodes clients see: a ``STATIC`` or
+``STRICT_DNS`` cluster with metadata on its endpoints, EDS from a file, or EDS from a management
+server. The filter needs nothing from the platform Envoy runs on.
+
+An endpoint is a node if its metadata, in the namespace ``envoy.filters.network.cql_proxy`` (or
+the one configured), has:
+
+.. csv-table::
+  :header: Key, Type, Meaning
+  :widths: 1, 1, 3
+
+  host_id, string, The node's ``host_id``
+  advertised_address, string, "The address clients are told to reach the node at (IPv4 or IPv6, no host names)"
+  advertised_port, number or string, The port clients are told to reach it at; the contact port if absent
+
+The endpoint's own address and port are the node's native address. An endpoint without the
+metadata, or with values that cannot be used, is not a node: clients do not see it
+(``hosts_without_metadata``, ``hosts_invalid``). When endpoints are added, removed or changed,
+the node map changes with them, for all connections at once. A set of endpoints that makes no
+usable map (two with one ``host_id`` or one advertised address and port, one advertised at the
+contact endpoint, or nodes that share an address with ``require_address_per_node`` set) is not
+applied: the last usable map stays, ``update_rejected`` counts it and the log says why.
+
+With ``static_nodes`` a ``cluster`` can be named too. It then only tells the filter which nodes
+are healthy; an endpoint is matched to a node by ``native_address``.
+
+**One cluster, one listener.** With the metadata in the namespace ``envoy.lb``, the same
+endpoint metadata serves the load balancer: a subset selector on ``host_id`` picks a node's
+endpoint. ``route_by_local_address`` makes the filter ask for it. A connection whose local
+address is a node's advertised endpoint gets the dynamic metadata ``envoy.lb``:
+``{host_id: <the node's>}``, which ``tcp_proxy`` hands to the load balancer; a connection to the
+contact endpoint gets none and is balanced over all nodes; a connection to any other address is
+reset (``cx_unknown_local_address``). One listener on a wildcard address and one cluster then
+serve every node, and a node that discovery adds needs no change to the configuration, only its
+address on the host.
+
+.. code-block:: yaml
+
+  listeners:
+  - name: cql
+    address: {socket_address: {address: 0.0.0.0, port_value: 9042}}
+    filter_chains:
+    - filters:
+      - name: envoy.filters.network.cql_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.cql_proxy.v3alpha.CqlProxy
+          stat_prefix: cassandra
+          reset_until_upstream_responds: true
+          topology:
+            mode: MIRRORED
+            contact_address: 192.0.2.10
+            contact_port: 9042
+            cluster: cassandra
+            endpoint_metadata:
+              metadata_namespace: envoy.lb
+            route_by_local_address: true
+      - name: envoy.filters.network.tcp_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+          stat_prefix: cassandra
+          cluster: cassandra
+          hash_policy: [{source_ip: {}}]
+  clusters:
+  - name: cassandra
+    type: EDS
+    connect_timeout: 1s
+    lb_policy: MAGLEV
+    eds_cluster_config:
+      eds_config:
+        resource_api_version: V3
+        path_config_source: {path: /etc/envoy/eds/cassandra.yaml}
+    lb_subset_config:
+      fallback_policy: ANY_ENDPOINT
+      subset_selectors:
+      - keys: [host_id]
+        fallback_policy: NO_FALLBACK
+    health_checks:
+    - {timeout: 0.25s, interval: 0.25s, no_traffic_interval: 0.25s, unhealthy_threshold: 2,
+       healthy_threshold: 1, tcp_health_check: {}}
+    close_connections_on_host_health_failure: true
+    common_lb_config:
+      healthy_panic_threshold: {value: 0}
+      update_merge_window: 0s
+
+.. code-block:: yaml
+
+  # /etc/envoy/eds/cassandra.yaml
+  version_info: "1"
+  resources:
+  - "@type": type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
+    cluster_name: cassandra
+    endpoints:
+    - lb_endpoints:
+      - endpoint: {address: {socket_address: {address: 10.0.0.1, port_value: 9042}}}
+        metadata:
+          filter_metadata:
+            envoy.lb: {host_id: cbdb6f16-e759-4b1d-8cac-5c0513964d9a, advertised_address: 192.0.2.11}
+      - endpoint: {address: {socket_address: {address: 10.0.0.2, port_value: 9042}}}
+        metadata:
+          filter_metadata:
+            envoy.lb: {host_id: 92d54e83-b2fd-4a95-9f95-4ce7542c9ee6, advertised_address: 192.0.2.12}
+
+Every driver takes the contact address for the address of the node its control connection
+reached, so all connections of one client to the contact address should reach one node:
+``hash_policy`` with ``source_ip`` on ``tcp_proxy`` and a consistent-hash ``lb_policy`` do that.
+
+Where the address a client dialled is not the local address Envoy sees (address translation in
+front of Envoy), ``route_by_local_address`` cannot be used. Give every node a filter chain of its
+own there, matched by whatever tells the nodes apart, with ``metadata_match`` on its
+``tcp_proxy`` (``envoy.lb``: ``{host_id: ...}``) or a cluster of its own.
+
+.. _config_network_filters_cql_proxy_node_events:
+
+Node health and events
+----------------------
+
+Cassandra tells clients that a node is down when its failure detector has convicted the node,
+many seconds after it died. Envoy knows sooner: from active health checking, from outlier
+detection, or from the discovery service. When ``cluster`` is set, the filter sends events of
+its own to every client that has sent ``REGISTER`` for them:
+
+.. csv-table::
+  :header: What happens to a node of the cluster, Event
+  :widths: 2, 1
+
+  "Its host becomes unhealthy", "``STATUS_CHANGE`` ``DOWN``"
+  "Its host becomes healthy again", "``STATUS_CHANGE`` ``UP``"
+  "It enters the node map and is healthy (or becomes healthy for the first time)", "``TOPOLOGY_CHANGE`` ``NEW_NODE``"
+  "It leaves the node map", "``TOPOLOGY_CHANGE`` ``REMOVED_NODE``"
+  "Its advertised address or port changes", "``REMOVED_NODE`` for the old one, ``NEW_NODE`` for the new one"
+
+An event names the node the way the server's own events do on that connection after rewriting:
+by its advertised address and port, or, on a connection with ``KEEP_ORIGINAL`` events and
+unchanged internode addresses, by the node's own address. It is written between two frames of
+the server (two segments in protocol version 5), in the framing of the connection. What the
+cluster has when the filter first sees it causes no events.
+
+A change has to hold for ``node_events.delay`` (100 ms by default) before clients are told, so a
+node that goes and comes back within that time causes nothing. A node that flaps more slowly is
+a matter for the health checker's thresholds. When Cassandra's own event for the same change
+arrives later, it is not forwarded a second time (``topology_events_suppressed``); an event of
+the server that says something else is forwarded as always, and the filter does not repeat what
+the server has already said (``topology_events_synthesized_redundant``).
+
+For the events to be quick, the cluster needs to notice quickly: active health checking with a
+short ``interval`` and ``no_traffic_interval`` (the latter defaults to 60 s and applies to a
+cluster nobody has connected to yet), and ``update_merge_window: 0s`` in ``common_lb_config``,
+which otherwise delays health changes by up to a second. With the settings above a node is
+reported 0.35 to 0.6 s after it stops accepting connections. A TCP health check passes as soon
+as the native transport port is open, which Cassandra opens when it is ready for clients.
+
+**A node that is down must look down.** Drivers tell an orderly close from a reset: gocql gives
+up on a host at once after a reset or a refused connection, and retries for three seconds after
+an orderly close in the middle of a handshake. ``tcp_proxy`` closes the client's connection in
+an orderly way when it has no healthy host for it or cannot connect. With
+``reset_until_upstream_responds`` the filter sets the client's socket to close with a reset
+(``SO_LINGER`` 0) until the first byte from the server has passed, so that in those cases the
+client gets a TCP reset; after that, closes are orderly again. ``healthy_panic_threshold: 0``
+makes a connection for a node that is known to be down fail at once instead of after a connect
+attempt, and ``close_connections_on_host_health_failure`` ends the connections of a node that
+fails its health check.
+
 Decoding errors
 ---------------
 
@@ -139,6 +316,9 @@ following statistics:
   :widths: 1, 1, 2
 
   cx_total, Counter, Connections
+  cx_unknown_local_address, Counter, "Connections reset because their local address is neither the contact endpoint nor a node's (``route_by_local_address``)"
+  cx_handshaking, Gauge, Connections on which the server has not accepted a ``STARTUP`` yet
+  driver_<family>, Counter, "Connections by the ``DRIVER_NAME`` of the ``STARTUP`` the server accepted: ``gocql``, ``java``, ``python``, ``nodejs``, ``other``"
   cx_active, Gauge, Connections currently open
   cx_active_v<N>, Gauge, "Connections currently open on which the server accepted a ``STARTUP`` of protocol version 3, 4 or 5"
   compression_<algorithm>, Counter, "Connections by the compression their accepted ``STARTUP`` asked for: ``none``, ``lz4``, ``snappy``"
@@ -168,7 +348,7 @@ following statistics:
   response_total, Counter, Response frames from the server
   response_<opcode>, Counter, "Response frames by opcode: ``error``, ``ready``, ``authenticate``, ``supported``, ``result``, ``event``, ``auth_challenge``, ``auth_success``, ``other``"
   error_<family>, Counter, "``ERROR`` frames from the server by error code: ``server`` (0x0000), ``protocol`` (0x000A), ``bad_credentials`` (0x0100), ``unavailable`` (0x1000 to 0x1003), ``timeout`` (0x1100 and 0x1200), ``failure`` (0x1300 to 0x1700), ``syntax`` (0x2000), ``unauthorized`` (0x2100), ``invalid`` (0x2200 to 0x2400), ``unprepared`` (0x2500), ``other``"
-  error_code_<name>, Counter, "``ERROR`` frames by the individual codes that the families above merge: ``unavailable`` (0x1000), ``overloaded`` (0x1001), ``is_bootstrapping`` (0x1002), ``truncate_error`` (0x1003), ``write_timeout`` (0x1100), ``read_timeout`` (0x1200), ``read_failure`` (0x1300), ``function_failure`` (0x1400), ``write_failure`` (0x1500), ``cdc_write_failure`` (0x1600), ``cas_write_unknown`` (0x1700), ``invalid`` (0x2200), ``config_error`` (0x2300), ``already_exists`` (0x2400)"
+  error_code_<name>, Counter, "``ERROR`` frames by code, one counter each: ``server_error`` (0x0000), ``protocol_error`` (0x000A), ``bad_credentials`` (0x0100), ``unavailable`` (0x1000), ``overloaded`` (0x1001), ``is_bootstrapping`` (0x1002), ``truncate_error`` (0x1003), ``write_timeout`` (0x1100), ``read_timeout`` (0x1200), ``read_failure`` (0x1300), ``function_failure`` (0x1400), ``write_failure`` (0x1500), ``cdc_write_failure`` (0x1600), ``cas_write_unknown`` (0x1700), ``syntax_error`` (0x2000), ``unauthorized`` (0x2100), ``invalid`` (0x2200), ``config_error`` (0x2300), ``already_exists`` (0x2400), ``unprepared`` (0x2500), ``other``. They add up to ``response_error``"
   local_reply_total, Counter, Requests the filter answered itself instead of forwarding them
   response_buffers_owned, Counter, Buffers from the server that the filter wrote again instead of letting them pass
   topology_results_rewritten, Counter, Results of ``system.local`` / ``system.peers`` / ``system.peers_v2`` that were rewritten
@@ -176,6 +356,12 @@ following statistics:
   topology_rows_dropped_unknown, Counter, Peer rows removed because the node could not be identified
   topology_events_rewritten, Counter, Node events rewritten
   topology_events_dropped, Counter, Node events dropped
+  topology_events_synthesized, Counter, Node events the filter sent to a client itself
+  topology_events_synthesized_redundant, Counter, Node events the filter did not send because the client had been told the same
+  topology_events_suppressed, Counter, Node events of the server that were not forwarded because the filter had told the client the same
+  topology_events_unaddressable, Counter, "Node events the filter could not send because the node has no address the client would know it by (``KEEP_ORIGINAL`` events, node without ``native_address``)"
+  topology_internode_advertised, Counter, Connections whose internode address columns carry advertised addresses (gocql)
+  topology_peer_lookups_refused, Counter, "Reads of a peers table by key answered with ``Invalid`` on such a connection"
   topology_port_not_conveyed, Counter, "Results of the legacy ``system.peers`` that advertised a node whose port is not the contact port; the table cannot carry it"
   topology_local_unmapped, Counter, ``system.local`` results whose node could not be identified and that got the contact endpoint
   topology_unfiltered, Counter, Peer results without ``host_id`` and without address columns that passed unfiltered
@@ -190,6 +376,47 @@ following statistics:
 
 There are no statistics by keyspace, table or role: their number is not bounded by the
 configuration. The access log has those values.
+
+A cluster named in ``topology`` has statistics of its node map, rooted at
+``cql_topology.<cluster>.``:
+
+.. csv-table::
+  :header: Name, Type, Description
+  :widths: 1, 1, 2
+
+  update_total, Counter, Times the cluster reported a change to its hosts
+  update_rejected, Counter, Changes that were not applied because the hosts made no usable node map
+  snapshot_updated, Counter, Times the node map shown to clients changed
+  node_added, Counter, Nodes that became visible to clients
+  node_removed, Counter, Nodes that stopped being visible
+  node_down, Counter, Nodes that became unhealthy
+  node_up, Counter, Nodes that became healthy again
+  nodes, Gauge, Nodes visible to clients
+  nodes_unhealthy, Gauge, Those of them whose host is unhealthy
+  hosts_without_metadata, Gauge, Hosts of the cluster that carry none of the node metadata
+  hosts_invalid, Gauge, Hosts whose node metadata cannot be used
+  hosts_unlisted, Gauge, "With ``static_nodes``: hosts that are no listed node"
+  cluster_present, Gauge, 1 while the cluster exists
+
+**Prometheus.** Envoy does not know the stat names of this filter, so without a tag rule
+``cql.contact.request_total`` becomes ``envoy_cql_contact_request_total``, one metric family for
+every ``stat_prefix``. Add the rule below to the bootstrap to get
+``envoy_cql_request_total{cql_stat_prefix="contact"}``. A ``stat_prefix`` must not contain a
+dot: the prefix ends at the first one. The latency histograms are in microseconds, and Envoy's
+default buckets are made for milliseconds (read as microseconds they end at 3.6 s and are
+coarse above 10 ms); the second setting gives them buckets from 50 µs to 30 s.
+
+.. code-block:: yaml
+
+  stats_config:
+    stats_tags:
+    - tag_name: cql_stat_prefix
+      regex: '^cql\.((.*?)\.)'
+    histogram_bucket_settings:
+    - match:
+        safe_regex: {regex: '^cql\..*_time$'}
+      buckets: [50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000,
+                500000, 1000000, 2500000, 5000000, 10000000, 30000000]
 
 .. _config_network_filters_cql_proxy_latency:
 
@@ -237,7 +464,7 @@ Access log
 
 ``access_log`` takes :ref:`access loggers <envoy_v3_api_msg_config.accesslog.v3.AccessLog>` as
 ``tcp_proxy`` does. Each gets one entry for every CQL request, written when the last byte of the
-response has passed, and one for every ``EVENT`` the server pushes. A request without a response
+response has passed, and one for every ``EVENT`` the server pushes or the filter sends itself. A request without a response
 gets its entry when the connection closes or when the client reuses its stream id. Formats can
 use these commands next to Envoy's :ref:`own <config_access_log_format>`:
 
@@ -251,7 +478,7 @@ use these commands next to Envoy's :ref:`own <config_access_log_format>`:
   ``%CQL_ROLE%``, Role the connection authenticated as; not set before ``AUTH_SUCCESS``
   ``%CQL_KEYSPACE%``, Keyspace the connection is using when the entry is written
   ``%CQL_CONSISTENCY%``, "Consistency level of a ``QUERY`` or ``EXECUTE`` by name (``LOCAL_QUORUM``); not available for ``BATCH`` or in a compressed version 3 or 4 frame"
-  ``%CQL_OUTCOME%``, "``response``, ``local_reply`` (answered by the filter), ``superseded`` (stream id reused), ``connection_closed`` or ``event``"
+  ``%CQL_OUTCOME%``, "``response``, ``local_reply`` (answered by the filter), ``superseded`` (stream id reused), ``connection_closed``, ``event`` or ``proxy_event`` (a node event the filter sent itself)"
   ``%CQL_RESPONSE_OPCODE%``, "Opcode of the response by name (``RESULT``, ``ERROR``, ...)"
   ``%CQL_RESULT_KIND%``, "``Void``, ``Rows``, ``Set_keyspace``, ``Prepared`` or ``Schema_change``"
   ``%CQL_ERROR_CODE%``, "Code of an ``ERROR`` response, as ``0x1100``"

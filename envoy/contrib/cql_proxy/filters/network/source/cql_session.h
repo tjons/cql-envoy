@@ -1,13 +1,16 @@
 #pragma once
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
 #include "envoy/common/pure.h"
 
+#include "contrib/cql_proxy/filters/network/source/cql_node_map.h"
 #include "contrib/cql_proxy/filters/network/source/cql_requests.h"
 #include "cql_analyzer/cache.h"
 #include "cql_codec/connection.h"
@@ -81,6 +84,15 @@ public:
   // became of the frame.
   virtual void onTopologyOutcome(const cql::FrameHeader& header,
                                  const cql::topology::Outcome& outcome) PURE;
+  // A STATUS_CHANGE or TOPOLOGY_CHANGE from the server was not forwarded: it repeats what the
+  // filter has already told this client with an event of its own.
+  virtual void onServerEventSuppressed(const cql::FrameHeader&) {}
+  // The connection's tracker options are settled (after STARTUP): `advertised` says whether the
+  // internode address columns are advertised on it.
+  virtual void onInternodeAddressMode(bool /*advertised*/) {}
+  // A read of a peers table by key was answered with an error instead of the server's result,
+  // because the key the client has is an advertised address.
+  virtual void onPeerLookupRefused(const cql::FrameHeader&) {}
   // Extension point (authorization): the statement of a QUERY or PREPARE was analyzed.
   virtual void onStatementAnalyzed(const cql::FrameHeader& request,
                                    const cql::analyzer::Analysis& analysis) PURE;
@@ -108,6 +120,9 @@ struct SessionOptions {
   // Which addresses TOPOLOGY_CHANGE and STATUS_CHANGE events carry. Unset: decided for each
   // connection from the DRIVER_NAME of its STARTUP, see eventAddressModeForDriver().
   std::optional<cql::topology::EventAddressMode> event_addresses_;
+  // What the internode address columns (`peer`, `broadcast_address`) carry. Unset: decided for
+  // each connection from the DRIVER_NAME of its STARTUP, see internodeAddressModeForDriver().
+  std::optional<cql::topology::InternodeAddressMode> internode_addresses_;
   // Extension point (authorization, PLAN.md sections 4.2 and 5). Null: disabled. Nothing
   // creates one yet.
   std::shared_ptr<cql::analyzer::StatementCache> statement_cache_;
@@ -121,6 +136,29 @@ struct SessionOptions {
  * Cassandra sent (PLAN.md section 4.5).
  */
 cql::topology::EventAddressMode eventAddressModeForDriver(const std::string& driver_name);
+
+/**
+ * What the internode address columns have to carry for the driver that sent this DRIVER_NAME.
+ * gocql keys its hosts by them and marks a host down by its connect address, so it needs the
+ * advertised address there; with the real one it never notices by itself that a node it
+ * reaches through the proxy is gone. Every other driver gets the columns as they are: Java
+ * sends `peer` back to Cassandra as a key.
+ */
+cql::topology::InternodeAddressMode internodeAddressModeForDriver(const std::string& driver_name);
+
+/**
+ * What became of an event the proxy wanted to send on a connection.
+ */
+enum class NodeEventResult {
+  // Queued; it goes out like a local reply, at the next frame boundary of the server's stream.
+  Queued,
+  // The client has not registered for this kind of event, or the handshake is not done.
+  NotRegistered,
+  // The client has been told the same already, by the server or by the proxy.
+  Redundant,
+  // The node has no address this client would recognise it by.
+  NoAddress,
+};
 
 /**
  * Why a session stopped. Anything but None means the connection has to be closed.
@@ -239,6 +277,11 @@ public:
   //   3. the first system.local row with a host_id (the tracker learns it by itself).
   void setUpstreamAddress(const std::string& address, uint32_t port);
   void setDownstreamLocalAddress(const std::string& address, uint32_t port);
+  // The host_id of the node whose advertised endpoint the client connected to; empty if it
+  // connected elsewhere.
+  std::string listenerNode() const {
+    return listener_host_id_.has_value() ? listener_host_id_->toString() : "";
+  }
   // True if the client read system.peers and never system.peers_v2 (the Node driver). That
   // table has no port column, so such a client dials every node on the port it was configured
   // with.
@@ -248,6 +291,15 @@ public:
   // True if this is such a client and some node is advertised on another port than the contact
   // port: it cannot reach that node.
   bool legacyClientMissesNodes() const;
+
+  // Tells the client about a node, if it registered for such events (see NodeMap for where the
+  // changes come from). The EVENT is queued with the local replies; send them afterwards. The
+  // server's own event for the same change, if it comes later, is not forwarded.
+  NodeEventResult queueNodeEvent(const NodeChange& change);
+  // True if the client registered for STATUS_CHANGE or TOPOLOGY_CHANGE events.
+  bool registeredForNodeEvents() const {
+    return registered_status_change_ || registered_topology_change_;
+  }
 
   // Appends the queued local replies to `out`, framed for the client, and returns true. Returns
   // false and leaves them queued if there are none or if the response stream is in the middle of
@@ -288,6 +340,18 @@ private:
     cql::Buffer body_;
   };
 
+  // What the client was last told about a node, and by whom.
+  struct NodeTold {
+    enum class Status { Unknown, Up, Down };
+    enum class Membership { Unknown, Added, Removed };
+    Status status_{Status::Unknown};
+    bool status_by_proxy_{false};
+    Membership membership_{Membership::Unknown};
+    bool membership_by_proxy_{false};
+  };
+  // Nodes whose last event is remembered per connection. Past it, nothing is suppressed.
+  static constexpr size_t MaxNodesTold = 1024;
+
   bool isRequest(cql::Direction direction) const { return direction == cql::Direction::Request; }
   bool owns(cql::Direction direction) const {
     return isRequest(direction) ? owns_requests_ : responses_owned_;
@@ -304,7 +368,8 @@ private:
   void failFromCallback(cql::Direction direction, SessionFailure failure, cql::ErrorCode code,
                         const std::string& message);
   bool wantsResponseOwnership() const;
-  void makeTracker(cql::topology::EventAddressMode event_addresses);
+  void makeTracker(cql::topology::EventAddressMode event_addresses,
+                   cql::topology::InternodeAddressMode internode_addresses);
   void applyLocalHostId();
   void noteStartup(const cql::Frame& frame);
   void syncHandshakeState();
@@ -320,6 +385,14 @@ private:
   // The body of a buffered frame, decompressed if needed. False if it cannot be read.
   bool plainBody(const cql::Frame& frame, cql::Buffer& scratch, cql::Bytes& body) const;
   void noteAuthResponse(const cql::Frame& frame);
+  void noteRegister(const cql::Frame& frame);
+  // The node a STATUS_CHANGE or TOPOLOGY_CHANGE from the server is about and what it says, if
+  // it is such an event about a node that can be identified.
+  bool nodeEventOf(const cql::Frame& frame, cql::topology::HostId& host_id,
+                   NodeChange::Kind& kind) const;
+  // Records what the client is told. Returns false if it has been told the same by the proxy
+  // (`by_proxy` false) or by anyone (`by_proxy` true).
+  bool tellNode(const cql::topology::HostId& host_id, NodeChange::Kind kind, bool by_proxy);
   // Request records.
   void openRequest(const cql::FrameHeader& header);
   void endRequestFrame();
@@ -344,6 +417,10 @@ private:
   // The client sent REGISTER: an EVENT may arrive at any time, so the response stream stays
   // owned for the rest of the connection.
   bool registered_for_events_{false};
+  // The event types of the client's REGISTER frames.
+  bool registered_status_change_{false};
+  bool registered_topology_change_{false};
+  std::map<cql::topology::HostId, NodeTold> nodes_told_;
   // Set while alignResponseData() looks for the end of the frame or segment in flight: the
   // response decoder is paused there.
   bool pause_at_response_boundary_{false};
@@ -358,6 +435,14 @@ private:
   std::unique_ptr<cql::topology::ConnectionTracker> tracker_;
   cql::topology::EventAddressMode tracker_event_addresses_{
       cql::topology::EventAddressMode::Rewrite};
+  cql::topology::InternodeAddressMode tracker_internode_addresses_{
+      cql::topology::InternodeAddressMode::Keep};
+  // Streams whose request the tracker refused as a peer lookup. The request has gone to the
+  // server all the same (the request stream is not owned); its response is replaced by an
+  // error.
+  std::set<int16_t> refused_peer_lookups_;
+  // As many as the tracker follows topology requests.
+  static constexpr size_t MaxRefusedPeerLookups = 256;
   // The connection's node according to the upstream host and to the listener address.
   std::optional<cql::topology::HostId> upstream_host_id_;
   std::optional<cql::topology::HostId> listener_host_id_;
