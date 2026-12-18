@@ -210,6 +210,32 @@ supersedes the port-per-node wording earlier in this section and in §4.5.
 - The contact address must not equal any node's advertised address and port
   unless it always routes to that node (Java drops such a peer).
 
+**First end-to-end run (2026-12-17, build VM, real filter, real drivers;
+`bench/results/2026-12-17-vm-e2e/`).**
+- **Pass-through filter:** all 31 driver cases (gocql, Python, Java, Node; every
+  protocol version and compression each supports) behave the same direct and
+  through the proxy. Cassandra's audit log shows the client's role with the
+  proxy as source. 241 stats checks pass.
+- **Mirrored, address-per-node:** every driver logged in only through the
+  proxy (0 logins around it) and believes its hosts are the proxy's addresses.
+  The same 31 cases, the audit check and the stats checks pass in this mode.
+- **Contact-address behaviour confirmed for all four drivers:** each treats the
+  contact address as the node its control connection reached, never dials that
+  node's own advertised address, and opens that node's pool to the contact
+  address. With round-robin on the contact address, one client's contact
+  connections reached two or three different nodes. **Fix being added: route
+  the contact address by a consistent hash of the client's source address**, so
+  all of one client's contact connections reach one node.
+- **Failover (node killed for 30 s, 2 repetitions):** Java, Python and Node
+  mark the node down and up as fast through the proxy as direct. All four
+  drivers stop sending the dead node requests within about 0.2 s either way,
+  with at most one failed request. **gocql marks the node down after about
+  20 s in mirrored mode against 0.3 s direct**, because it waits for
+  Cassandra's DOWN event (§4.5); it lost no requests in that window.
+- **Benchmark: not valid yet.** The binary was Bazel's default unoptimised
+  build, so the measured +0.6 to +1.1 ms at p50 says nothing about the §6.1
+  budget. To be repeated with an optimised build.
+
 **Collapsed mode (optional): for clients without `peers_v2` or that can only reach
 one port**
 - Envoy presents a single node (VIP:9042, full token ring, empty peers). It

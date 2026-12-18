@@ -1,0 +1,7 @@
+proxied run 20261217T221315Z-envoy: FAIL
+  proxy: envoy (cql_proxy on, topology mirrored); /envoy-under-test  version: 3509bdc5a7285b6c74948699fdec1c43e39d3bb6/1.41.0-dev-contrib/Modified/DEBUG/BoringSSL
+  mirrored     FAIL           Topology is rewritten (address layout): drivers connect to the per-node proxy endpoints.
+  passthrough  PASS           31 of 31 cases behave the same direct and through the proxy (envoy, contact 172.30.42.50:9042).
+  audit        PASS           Roles and sources in Cassandra's audit log, proxy envoy at 172.30.42.50.
+  stats        PASS           cql_proxy counters against the workloads (241 checks, 0 failed, 0 warnings).
+  details: /home/build/cql-e2e/bench/runs/20261217T221315Z-envoy/<scenario>/result.txt

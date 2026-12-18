@@ -1,0 +1,5 @@
+[stats] PASS
+cql_proxy counters against the workloads (241 checks, 0 failed, 0 warnings).
+  probe: a fixed v4 conversation on every listener, compared counter by counter
+  drivers on the contact port: {"auth_failure": 4, "auth_success": 14, "cx_total": 18, "error_bad_credentials": 4, "error_invalid": 5, "error_syntax": 1, "error_unauthorized": 3, "protocol_v4": 3, "protocol_v5": 15, "request_auth_response": 18, "request_batch": 3, "request_execute": 95, "request_options": 21, "request_prepare": 103, "request_query": 357, "request_register": 8, "request_segments": 413, "request_startup": 18, "request_total": 623, "response_auth_success": 14, "response_authenticate": 18, "response_error": 13, "response_event": 28, "response_ready": 8, "response_result": 549, "response_segments": 484, "response_supported": 21, "response_total": 651}
+  every check holds

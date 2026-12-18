@@ -1,0 +1,4 @@
+proxied run 20261217T215200Z-envoy: PASS
+  proxy: envoy (cql_proxy off, topology passthrough); /envoy-under-test  version: 3509bdc5a7285b6c74948699fdec1c43e39d3bb6/1.41.0-dev-contrib/Modified/DEBUG/BoringSSL
+  passthrough  PASS           31 of 31 cases behave the same direct and through the proxy (envoy, contact 172.30.42.50:9042).
+  details: /home/build/cql-e2e/bench/runs/20261217T215200Z-envoy/<scenario>/result.txt

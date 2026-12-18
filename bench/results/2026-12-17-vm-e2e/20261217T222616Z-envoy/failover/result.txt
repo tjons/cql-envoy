@@ -1,0 +1,34 @@
+[failover] FAIL
+Node 2 killed (SIGKILL) for 30 s under a steady read load, 2 time(s) direct and 2 through the proxy (envoy).
+Clients use the killed node as contact point: direct at its own address, proxied at its per-node endpoint,
+so the control connection and that node's pool cross the proxy even without topology rewriting.
+PLAN 6.1 asks for the same failover time as direct, +/- 10%. With one kill per mode this is a
+single sample of timings that depend on reconnection timers and on when gossip notices; drivers that
+hear of the node only through an event or a 60 s reconnect timer show whole-second jumps. Repeat
+(FAILOVER_REPS) before reading a difference as the proxy's.
+  gocql
+    stopped sending it requests (last failed request after the kill): direct 182 ms, proxied 178 ms (within 10% or 250 ms)
+    marked the node down after: direct 240 ms, proxied 3,484 ms (differs by more than 10% and 250 ms)
+    marked it up after its CQL port answered: direct 11,373 ms, proxied 11,162 ms (within 10% or 250 ms)
+    first request answered by it after its CQL port answered: direct 11,486 ms, proxied 11,284 ms (within 10% or 250 ms)
+    failed requests: direct 1, proxied 1; longest stall: direct 0 ms, proxied 0 ms; slowest request after the kill: direct 116 ms, proxied 65 ms
+  java
+    stopped sending it requests (last failed request after the kill): direct 186 ms, proxied 184 ms (within 10% or 250 ms)
+    marked the node down after: direct 188 ms, proxied 184 ms (within 10% or 250 ms)
+    marked it up after its CQL port answered: direct 476 ms, proxied 395 ms (within 10% or 250 ms)
+    first request answered by it after its CQL port answered: direct 603 ms, proxied 438 ms (within 10% or 250 ms)
+    failed requests: direct 1, proxied 1; longest stall: direct 0 ms, proxied 0 ms; slowest request after the kill: direct 91 ms, proxied 74 ms
+  node
+    stopped sending it requests (last failed request after the kill): direct 188 ms, proxied 180 ms (within 10% or 250 ms)
+    marked the node down after: direct 186 ms, proxied 179 ms (within 10% or 250 ms)
+    marked it up after its CQL port answered: direct 1,695 ms, proxied 1,140 ms (differs by more than 10% and 250 ms)
+    first request answered by it after its CQL port answered: direct 2,070 ms, proxied never (observed in one run only)
+    failed requests: direct 1, proxied 1; longest stall: direct 0 ms, proxied 0 ms; slowest request after the kill: direct 108 ms, proxied 71 ms
+  python
+    stopped sending it requests (last failed request after the kill): direct 0 ms, proxied 0 ms (no request failed in either run)
+    marked the node down after: direct 182 ms, proxied 180 ms (within 10% or 250 ms)
+    marked it up after its CQL port answered: direct 1,616 ms, proxied 1,850 ms (within 10% or 250 ms)
+    first request answered by it after its CQL port answered: direct 1,732 ms, proxied 1,902 ms (within 10% or 250 ms)
+    failed requests: direct 0, proxied 0; longest stall: direct 0 ms, proxied 0 ms; slowest request after the kill: direct 73 ms, proxied 77 ms
+  outside the tolerance (not a failure of the scenario by itself): ['gocql', 'node']
+  FAIL node: resume observed direct only

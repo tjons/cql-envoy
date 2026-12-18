@@ -1,0 +1,5 @@
+proxied run 20261217T214020Z-socat: PASS
+  proxy: socat stand-in: harness check, not a proxy result; socat version 1.8.1.3 on 29 Aug 2026 21:31:03
+  passthrough  PASS           31 of 31 cases behave the same direct and through the proxy (socat, contact 172.30.42.50:9042).
+  audit        PASS           Roles and sources in Cassandra's audit log, proxy socat at 172.30.42.50.
+  details: /home/build/cql-e2e/bench/runs/20261217T214020Z-socat/<scenario>/result.txt
