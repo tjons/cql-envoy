@@ -96,7 +96,7 @@ TEST_F(CqlAccessLogTest, TextFormatWithEnvoyCommands) {
       "%CQL_OPCODE% stream=%CQL_STREAM% role=%CQL_ROLE% ks=%CQL_KEYSPACE% cl=%CQL_CONSISTENCY% "
       "error=%CQL_ERROR_CODE% %CQL_ERROR_NAME% us=%CQL_DURATION%/%CQL_UPSTREAM_DURATION% "
       "id=%CQL_PREPARED_ID% compression=%CQL_COMPRESSION% node=%CQL_NODE% "
-      "version=%CQL_DRIVER_VERSION% protocol=%PROTOCOL%",
+      "version=%CQL_DRIVER_VERSION% sni=%REQUESTED_SERVER_NAME%",
       false, parsers());
   ASSERT_TRUE(formatter.ok()) << formatter.status();
 
@@ -104,11 +104,11 @@ TEST_F(CqlAccessLogTest, TextFormatWithEnvoyCommands) {
                           SystemTime(std::chrono::seconds(1700000000)));
   Formatter::Context context;
   context.setExtension(entry);
-  // %PROTOCOL% is Envoy's and has no value for a TCP connection; a CQL value that is not known
+  // %REQUESTED_SERVER_NAME% is Envoy's and has no value here; a CQL value that is not known
   // prints the same way.
   EXPECT_EQ("EXECUTE stream=12 role=alice ks=ks1 cl=LOCAL_QUORUM error=0x1100 Write_timeout "
             "us=2500/2400 id=0aff compression=lz4 node=11111111-1111-1111-1111-111111111111 "
-            "version=- protocol=-",
+            "version=- sni=-",
             (*formatter)->format(context, stream_info_));
 
   // Used where there is no CQL request (another filter's logger, say), the commands print

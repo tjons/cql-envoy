@@ -114,7 +114,7 @@ access_log:
     path: /dev/null
     log_format:
       text_format_source:
-        inline_string: "%CQL_OPCODE% %CQL_STREAM% %CQL_CONSISTENCY% %CQL_ERROR_NAME% %PROTOCOL%\n"
+        inline_string: "%CQL_OPCODE% %CQL_STREAM% %CQL_CONSISTENCY% %CQL_ERROR_NAME% %BYTES_RECEIVED%\n"
 access_log_options:
   errors_only: true
 )EOF",
