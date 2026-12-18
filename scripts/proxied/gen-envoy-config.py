@@ -27,6 +27,13 @@ testbed/tls/gen-certs.sh. --node-sans says what identifies each node in its
 certificate (default: an IP SAN equal to its address). --tls-fault breaks the
 upstream side on purpose, for the negative cases of the tls scenario.
 
+--tls-secrets sds takes every certificate and CA bundle from file-based SDS
+instead: <--sds-dir>/<secret>.yaml, one file per secret (envoy_client,
+envoy_server, upstream_ca, downstream_ca), which Envoy watches. The checks on
+the peer's SAN stay in the config (combined_validation_context). --probe adds
+one more listener and cluster with the same transport sockets, for a test
+server that shows which client certificate Envoy presents.
+
 Standard library only.
 """
 import argparse
@@ -86,7 +93,14 @@ def main():
     ap.add_argument("--access-log", required=True, help="path of the tcp_proxy access log, as Envoy sees it")
     ap.add_argument("--cql-filter", choices=["on", "off"], default="on")
     ap.add_argument("--max-frame-size", type=int, default=16777216)
-    ap.add_argument("--contact-lb-policy", default="ROUND_ROBIN")
+    ap.add_argument("--contact-lb", choices=["round_robin", "source_ip"], default="round_robin",
+                    help="how the contact listener picks a node: per connection in turn, or by a consistent hash "
+                         "of the client's address, so that all connections of one client reach one node")
+    ap.add_argument("--contact-lb-policy", help="lb_policy of the contact cluster (default: ROUND_ROBIN, or MAGLEV "
+                                                "with --contact-lb source_ip; RING_HASH also honours the hash)")
+    ap.add_argument("--contact-health-interval", default="2s",
+                    help="--contact-lb source_ip: interval of the TCP health check that takes a dead node out of "
+                         "the hash; 0 for no health check")
     ap.add_argument("--topology-mode", choices=["passthrough", "mirrored", "collapsed"], default="passthrough")
     ap.add_argument("--topology-template", help="file with replacement 'topology' and 'topology_node' sections")
     ap.add_argument("--advertise", help="contact and per-node address:port as clients see them "
@@ -100,6 +114,13 @@ def main():
     ap.add_argument("--upstream-connect", choices=["auto", "immediate", "tls-handshake"], default="auto",
                     help="when tcp_proxy connects to the node: at accept (Envoy's default), or after the client's "
                          "TLS handshake; auto: tls-handshake with --tls-mode both, immediate otherwise")
+    ap.add_argument("--tls-secrets", choices=["static", "sds"], default="static",
+                    help="static: files under --tls-dir named in the config; sds: file-based SDS under --sds-dir")
+    ap.add_argument("--sds-dir", default="/sds", help="directory of the SDS secret files, as Envoy sees it")
+    ap.add_argument("--node-id", default="cql-proxy", help="node id (sds: Envoy does not start without one)")
+    ap.add_argument("--node-cluster", default="cql-proxy")
+    ap.add_argument("--probe", help="<listen address:port>,<upstream address:port>,<IP|DNS|URI>:<SAN of the upstream>: "
+                                    "a listener 'probe' and a cluster with the same TLS settings as the node clusters")
     ap.add_argument("--tls-fault", choices=["none", "no-client-cert", "untrusted-client-cert", "wrong-node-san"],
                     default="none", help="no-client-cert: Envoy presents no certificate to the nodes; "
                     "untrusted-client-cert: one from a CA the nodes do not trust; wrong-node-san: every "
@@ -149,14 +170,43 @@ def main():
                      "block for the current proto and pass it with --topology-template")
     common = dict(access_log=a.access_log, max_frame_size=a.max_frame_size, freebind="true" if a.freebind else "false",
                   tls_dir=a.tls_dir.rstrip("/"), trust_domain=a.trust_domain)
-    downstream_tls = expand(t["downstream_tls"], common) if a.tls_mode == "both" else []
+    sds = a.tls_secrets == "sds"
+    if sds and a.tls_mode == "off":
+        sys.exit("gen-envoy-config: --tls-secrets sds needs --tls-mode upstream or both")
+    common["sds_dir"] = a.sds_dir.rstrip("/")
+
+    def certificate(static_name, secret):
+        if sds:
+            return expand(t["certificate_sds"], dict(common, secret=secret))
+        return expand(t["certificate_static"], dict(common, cert=static_name))
+
+    def validation(secret, san_type, san_match, san_value):
+        return expand(t["validation_sds" if sds else "validation_static"],
+                      dict(common, secret=secret, san_type=san_type, san_match=san_match, san_value=san_value))
+
+    downstream_tls = expand(t["downstream_tls"], dict(
+        common, server_certificate=certificate("server", "envoy_server"),
+        validation=validation("downstream_ca", "URI", "prefix", f"spiffe://{a.trust_domain}/"))) if a.tls_mode == "both" else []
     if a.upstream_connect == "tls-handshake" and a.tls_mode != "both":
         sys.exit("gen-envoy-config: --upstream-connect tls-handshake needs --tls-mode both (listeners without TLS have no handshake)")
     late = a.upstream_connect == "tls-handshake" or (a.upstream_connect == "auto" and a.tls_mode == "both")
     upstream_connect = expand(t["upstream_connect"], common) if late else []
-    client_cert = {"none": "client", "wrong-node-san": "client", "untrusted-client-cert": "untrusted-client",
-                   "no-client-cert": None}[a.tls_fault]
-    client_certificate = expand(t["client_certificate"], dict(common, client_cert=client_cert)) if client_cert else []
+    client_certificate = {"none": certificate("client", "envoy_client"),
+                          "wrong-node-san": certificate("client", "envoy_client"),
+                          "untrusted-client-cert": certificate("untrusted-client", "envoy_client_untrusted"),
+                          "no-client-cert": []}[a.tls_fault]
+    # Every upstream endpoint: its label (the metadata value that selects its socket), where to
+    # connect, and the SAN its certificate must have.
+    members = [dict(label=f"node{i + 1}", addr=dial[i], san=node_sans[i]) for i in range(len(nodes))]
+    probe = None
+    if a.probe:
+        if a.tls_mode == "off":
+            sys.exit("gen-envoy-config: --probe needs --tls-mode upstream or both")
+        parts = a.probe.split(",")
+        san = tuple(parts[2].split(":", 1)) if len(parts) == 3 else ()
+        if len(san) != 2 or san[0] not in san_types:
+            sys.exit("gen-envoy-config: --probe wants <listen address:port>,<upstream address:port>,<IP|DNS|URI>:<SAN>")
+        probe = dict(listen=hostport(parts[0]), member=dict(label="probe", addr=hostport(parts[1]), san=san))
 
     def topology():
         if a.topology_mode == "passthrough":
@@ -169,36 +219,54 @@ def main():
         return expand(t["topology"], dict(topology_mode=a.topology_mode.upper(), contact_address=advertise[0][0],
                                           contact_port=advertise[0][1], topology_nodes=node_lines))
 
-    def listener(name, bind):
-        cql = expand(t["cql_filter"], dict(common, name=name, topology=topology())) if a.cql_filter == "on" else []
-        return expand(t["listener"], dict(common, name=name, listen_address=bind[0], port=bind[1], cql_filter=cql,
-                                          downstream_tls=downstream_tls, upstream_connect=upstream_connect))
+    sticky = a.contact_lb == "source_ip"
+    contact_policy = a.contact_lb_policy or ("MAGLEV" if sticky else "ROUND_ROBIN")
+    if sticky and contact_policy not in ("MAGLEV", "RING_HASH"):
+        sys.exit("gen-envoy-config: --contact-lb source_ip needs a consistent-hash --contact-lb-policy (MAGLEV or RING_HASH)")
 
-    def cluster(name, members, policy):
-        """members: indexes into nodes."""
+    def listener(name, bind, cql=True):
+        cql = expand(t["cql_filter"], dict(common, name=name, topology=topology())) if a.cql_filter == "on" and cql else []
+        hash_policy = expand(t["hash_policy"], common) if sticky and name == "contact" else []
+        return expand(t["listener"], dict(common, name=name, listen_address=bind[0], port=bind[1], cql_filter=cql,
+                                          downstream_tls=downstream_tls, upstream_connect=upstream_connect,
+                                          hash_policy=hash_policy))
+
+    def cluster(name, some, policy):
         eps, matches = [], []
-        for i in members:
-            meta = expand(t["endpoint_metadata"], dict(node=f"node{i + 1}")) if a.tls_mode != "off" else []
-            eps += expand(t["endpoint"], dict(address=dial[i][0], port=dial[i][1], endpoint_metadata=meta))
+        for m in some:
+            meta = expand(t["endpoint_metadata"], dict(node=m["label"])) if a.tls_mode != "off" else []
+            eps += expand(t["endpoint"], dict(address=m["addr"][0], port=m["addr"][1], endpoint_metadata=meta))
             matches += expand(t["upstream_tls_match"], dict(
-                common, node=f"node{i + 1}", san_type=san_types[node_sans[i][0]], san_value=node_sans[i][1],
-                client_certificate=client_certificate))
-        tls = expand(t["upstream_tls"], dict(common, upstream_tls_matches=matches)) if a.tls_mode != "off" else []
-        return expand(t["cluster"], dict(name=name, lb_policy=policy, endpoints=eps, upstream_tls=tls))
+                common, node=m["label"], client_certificate=client_certificate,
+                validation=validation("upstream_ca", san_types[m["san"][0]], "exact", m["san"][1])))
+        tls = expand(t["upstream_tls"], dict(
+            common, upstream_tls_matches=matches,
+            validation=validation("upstream_ca", "DNS", "exact", "no-certificate-is-configured-for-this-endpoint.invalid"),
+        )) if a.tls_mode != "off" else []
+        health = (expand(t["contact_health"], dict(health_interval=a.contact_health_interval))
+                  if sticky and name == "contact" and a.contact_health_interval not in ("0", "0s") else [])
+        return expand(t["cluster"], dict(name=name, lb_policy=policy, endpoints=eps, upstream_tls=tls,
+                                         contact_health=health))
 
     listeners = listener("contact", a.contact_listen)
-    clusters = cluster("contact", range(len(nodes)), a.contact_lb_policy)
+    clusters = cluster("contact", members, contact_policy)
     for i, (node, bind) in enumerate(zip(nodes, node_listen), 1):
         listeners += [""] + listener(f"node{i}", bind)
-        clusters += [""] + cluster(f"node{i}", [i - 1], "ROUND_ROBIN")
+        clusters += [""] + cluster(f"node{i}", [members[i - 1]], "ROUND_ROBIN")
+    if probe:
+        listeners += [""] + listener("probe", probe["listen"], cql=False)
+        clusters += [""] + cluster("probe", [probe["member"]], "ROUND_ROBIN")
 
     def show(hp):
         return f"{hp[0]}:{hp[1]}"
-    summary = (f"contact {show(a.contact_listen)} -> {len(nodes)} nodes; node listeners "
+    summary = (f"contact {show(a.contact_listen)} -> {len(nodes)} nodes ({'by client address' if sticky else 'round robin'}); node listeners "
                f"{', '.join(show(b) for b in node_listen)}; cql_proxy {a.cql_filter}; topology {a.topology_mode}; tls {a.tls_mode}"
                + ("; upstream connection after the client's TLS handshake" if late else "")
                + (f" (FAULT: {a.tls_fault})" if a.tls_fault != "none" else ""))
-    print("\n".join(expand(t["main"], dict(summary=summary, admin_address=a.admin_address, admin_port=a.admin_port,
+    if sds:
+        summary += f"; secrets from file-based SDS in {common['sds_dir']}"
+    node = expand(t["node"], dict(node_id=a.node_id, node_cluster=a.node_cluster)) if sds else []
+    print("\n".join(expand(t["main"], dict(summary=summary, node=node, admin_address=a.admin_address, admin_port=a.admin_port,
                                            listeners=listeners, clusters=clusters))))
 
 

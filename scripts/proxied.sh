@@ -4,7 +4,8 @@
 #
 #   scripts/proxied.sh <scenario>...        one proxy start for all of them
 #   scripts/proxied.sh all                  passthrough audit stats mirrored bench failover
-#                                           (and tls, when TLS_MODE is not off)
+#                                           (and tls, when TLS_MODE is not off; and rotation,
+#                                           when TLS_SECRETS=sds)
 #
 #   passthrough  every driver workload (gocql, python, java, node; each protocol
 #                version and compression it supports) direct and through the
@@ -17,11 +18,17 @@
 #   mirrored     which proxy addresses each driver connected to and how many
 #                connections each got (access log), and the host list the
 #                driver believes it has; says "not rewritten yet" while the
-#                drivers still learn the real addresses
+#                drivers still learn the real addresses. With rewriting on it
+#                passes when every login went through the proxy, each client's
+#                contact connections reached one node, and the only per-node
+#                address a driver did not dial is that node's (a driver knows
+#                its contact node by the contact address, PLAN 4.4)
 #   bench        cassandra-stress direct and proxied, interleaved, against the
 #                PLAN 6.1 budget, with the proxy's CPU time
-#   failover     one node killed under load, direct and proxied: time for each
-#                driver to stop using it, mark it down, mark it up and use it again
+#   failover     one node killed under load, direct and proxied: when requests stop
+#                going to it and how many fail, then when each driver marks it down
+#                (and on which signal: its own connections, or Cassandra's DOWN event,
+#                timed by a listener on a surviving node), marks it up and uses it again
 #   tls          transparent mTLS (PLAN 4.7), for the TLS_MODE of the run: every
 #                driver workload direct (mTLS to the node) and through the proxy;
 #                the audit log still shows the client's role, with the proxy as
@@ -32,6 +39,19 @@
 #                with no certificate or an untrusted one (Cassandra); a node
 #                with another node's certificate (Envoy). The last three run
 #                against a second, deliberately broken Envoy at TLS_FAULT_IP.
+#   rotation     certificate rotation through file-based SDS (TLS_SECRETS=sds), for
+#                the TLS_MODE of the run, under a steady read load from every driver:
+#                Envoy's client certificate, its server certificate ("both") and the
+#                CA bundles are replaced the way a deploy hook does it (new file,
+#                renamed over the old). Checked: Envoy loads the new secret without a
+#                restart (/certs, sds.* counters); connections made afterwards use it
+#                (a test TLS server behind an extra listener shows the client
+#                certificate Envoy presents; a fresh handshake shows its server
+#                certificate); connections made before stay up and keep answering; a
+#                certificate the peer does not trust breaks new connections only, and
+#                putting a good one back repairs them; a malformed secret file is
+#                rejected and the previous secret stays in use; and what an Envoy
+#                does that is started before its secret files are there.
 #
 # Needs the test bed up and initialised (README quick start), docker, python3,
 # curl, and go when gocql is among DRIVERS. Uses no sudo. It always stops the
@@ -55,6 +75,13 @@
 #     TOPOLOGY_MODE passthrough (default) | mirrored. mirrored writes the
 #                   topology block (host ids read from the nodes); the filter
 #                   rejects it until rewriting is wired in.
+#     CONTACT_LB    source_ip (default) | round_robin: which node a connection to the
+#                   contact address gets. source_ip: a consistent hash of the client's
+#                   address (tcp_proxy hash_policy, MAGLEV cluster, a TCP health check so
+#                   that a dead node leaves the hash), so that all connections of one
+#                   client reach one node: drivers take the contact address for the
+#                   address of the node their control connection reached (PLAN 4.4).
+#                   round_robin: per connection in turn, which shows that problem.
 #     ENVOY_CONCURRENCY  worker threads (default: Envoy's, one per CPU)
 #     ENVOY_ARGS    extra command-line arguments, e.g. "-l debug"
 #   PROXY_KIND=socat
@@ -85,6 +112,18 @@
 #                                  handshake in "both" (tcp_proxy's upstream_connect_mode), so a client
 #                                  Envoy refuses never causes a connection to Cassandra; at accept
 #                                  otherwise. immediate: always at accept, Envoy's default.
+#   TLS_SECRETS=static (default)   certificates and CA are files named in the Envoy config,
+#                                  read once at startup
+#   TLS_SECRETS=sds                file-based SDS: one secret file per certificate and CA bundle
+#                                  in <run>/sds (written with testbed/tls/publish-sds-secret.sh),
+#                                  watched by Envoy. Every scenario runs with it; rotation needs it.
+#   PROBE_IP=172.30.42.61          rotation: the test TLS server (openssl s_server) that shows which
+#   PROBE_PORT=19100               client certificate Envoy presents; reached through an extra
+#                                  listener on PROXY_IP:PROBE_PORT
+#   OPENSSL_IMAGE                  image with the openssl command for it (default: the Python
+#                                  workload image, built if missing)
+#   ROTATION_WARM_SECS=10 ROTATION_HOLD_SECS=4   load before the first swap; how long a broken
+#                                  secret is left in place
 #   Envoy's server certificate has to cover every address a driver dials: PROXY_IP,
 #   PROXY_NODE_IPS and TLS_FAULT_IP. gen-certs.sh is called with these.
 #
@@ -153,6 +192,7 @@ SOCAT_IMAGE="${SOCAT_IMAGE:-alpine/socat}"
 NETNS_IMAGE="${NETNS_IMAGE:-$CASSANDRA_IMAGE}"
 CQL_FILTER="${CQL_FILTER:-on}"
 TOPOLOGY_MODE="${TOPOLOGY_MODE:-passthrough}"
+CONTACT_LB="${CONTACT_LB:-source_ip}"
 ENVOY_CONCURRENCY="${ENVOY_CONCURRENCY:-}"
 ENVOY_ARGS="${ENVOY_ARGS:-}"
 NETWORK=cqltb
@@ -184,6 +224,13 @@ CLIENT_CERT="${CLIENT_CERT:-orders}"
 CLIENT_CERT_2="${CLIENT_CERT_2:-billing}"
 TLS_FAULT_IP="${TLS_FAULT_IP:-172.30.42.60}"
 UPSTREAM_CONNECT="${UPSTREAM_CONNECT:-auto}"
+TLS_SECRETS="${TLS_SECRETS:-static}"
+PROBE_IP="${PROBE_IP:-172.30.42.61}"
+PROBE_PORT="${PROBE_PORT:-19100}"
+OPENSSL_IMAGE="${OPENSSL_IMAGE:-cqltb-workload-python}"
+ROTATION_WARM_SECS="${ROTATION_WARM_SECS:-10}"
+ROTATION_HOLD_SECS="${ROTATION_HOLD_SECS:-4}"
+SDS_HOST_DIR=""                    # the directory Envoy gets as /sds; set where it is started
 TESTBED_TLS=0                      # set by preflight: the nodes serve CQL over TLS only
 
 # The test bed (testbed/docker-compose.yml) and the fixed client addresses the
@@ -202,6 +249,8 @@ label="cqltb.proxied=$$"
 proxy_name="cqltb-px-$$-proxy"
 fault_name="cqltb-px-$$-fault"
 capture_name="cqltb-px-$$-capture"
+probe_name="cqltb-px-$$-tlsprobe"
+want_rotation() { [[ "$TLS_MODE" != off && "$TLS_SECRETS" == sds && " ${scenarios[*]} " == *" rotation "* ]]; }
 proxy_started=0
 RUN=""
 
@@ -293,6 +342,8 @@ preflight() {
   [[ "$PROXY_LAYOUT" == address || "$PROXY_LAYOUT" == port ]] || die "PROXY_LAYOUT must be address or port"
   [[ "$TLS_MODE" == off || "$TLS_MODE" == upstream || "$TLS_MODE" == both ]] || die "TLS_MODE must be off, upstream or both"
   [[ "$UPSTREAM_CONNECT" == auto || "$UPSTREAM_CONNECT" == immediate ]] || die "UPSTREAM_CONNECT must be auto or immediate"
+  [[ "$TLS_SECRETS" == static || "$TLS_SECRETS" == sds ]] || die "TLS_SECRETS must be static or sds"
+  [[ "$TLS_SECRETS" == static || "$TLS_MODE" != off ]] || die "TLS_SECRETS=sds needs TLS_MODE=upstream or both"
   docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "${NODE_CONTAINERS[0]}" 2>/dev/null | grep -q '^CQLTB_TLS=required$' && TESTBED_TLS=1
   local tls_up="docker compose -f testbed/docker-compose.yml -f testbed/docker-compose.tls.yml up -d --wait cassandra1 cassandra2 cassandra3"
   if [[ "$TLS_MODE" == off ]]; then
@@ -317,6 +368,10 @@ preflight() {
   fi
   local used ip wanted=("$PROXY_IP")
   [[ "$TLS_MODE" != off && " ${scenarios[*]} " == *" tls "* ]] && wanted+=("$TLS_FAULT_IP")
+  if want_rotation; then
+    [[ " ${wanted[*]} " == *" $TLS_FAULT_IP "* ]] || wanted+=("$TLS_FAULT_IP")
+    wanted+=("$PROBE_IP")
+  fi
   if [[ "$PROXY_LAYOUT" == address ]]; then
     (( ${#PROXY_NODE_IP[@]} == ${#NODE_IPS[@]} )) || die "PROXY_NODE_IPS needs ${#NODE_IPS[@]} addresses, one per node"
     wanted+=("${PROXY_NODE_IP[@]}")
@@ -333,6 +388,7 @@ preflight() {
   case "$PROXY_KIND" in
     envoy)
       [[ "$CQL_FILTER" == on || "$CQL_FILTER" == off ]] || die "CQL_FILTER must be on or off"
+      [[ "$CONTACT_LB" == source_ip || "$CONTACT_LB" == round_robin ]] || die "CONTACT_LB must be source_ip or round_robin"
       if [[ "$ENVOY_BIN" != image ]]; then
         [[ -f "$ENVOY_BIN" && -x "$ENVOY_BIN" ]] || die "ENVOY_BIN=$ENVOY_BIN is not an executable file.
   On the build VM, after the contrib build:  envoy-build run 'cp -L bazel-bin/contrib/exe/envoy-static /build/envoy-contrib'
@@ -522,14 +578,21 @@ envoy_version=""
 launch_envoy() {
   local name="$1" ip="$2" dir="$3" after="$4" i; shift 4
   python3 "$lib/gen-envoy-config.py" "$@" --admin-port "$ADMIN_PORT" --access-log /run-dir/access.log \
-    --cql-filter "$CQL_FILTER" --tls-mode "$TLS_MODE" --tls-dir /tls --upstream-connect "$UPSTREAM_CONNECT" >"$dir/envoy.yaml" ||
+    --cql-filter "$CQL_FILTER" --tls-mode "$TLS_MODE" --tls-dir /tls --upstream-connect "$UPSTREAM_CONNECT" \
+    --tls-secrets "$TLS_SECRETS" --sds-dir /sds --contact-lb "$CONTACT_LB" >"$dir/envoy.yaml" ||
     { say "generating the Envoy config failed"; return 1; }
   local bin=envoy mount=()
   if [[ "$ENVOY_BIN" != image ]]; then
     bin=/envoy-under-test
     mount=(-v "$(readlink -f "$ENVOY_BIN"):$bin:ro")
   fi
-  [[ "$TLS_MODE" != off ]] && mount+=(-v "$TLS_DIR:/tls:ro")
+  if [[ "$TLS_MODE" != off && "$TLS_SECRETS" == sds ]]; then
+    # The directory, not the files: Envoy has to see a file being renamed into place. Nothing
+    # else of the PKI is mounted; every certificate and CA comes through SDS.
+    mount+=(-v "$SDS_HOST_DIR:/sds")
+  elif [[ "$TLS_MODE" != off ]]; then
+    mount+=(-v "$TLS_DIR:/tls:ro")
+  fi
   # As the invoking user, so the log files in the run directory are ours. label=disable: the
   # bind mounts must stay readable under SELinux without relabelling the host's files.
   local run=(--label "$label" --network "$NETWORK" --user "$(id -u):$(id -g)" --security-opt label=disable
@@ -540,7 +603,7 @@ launch_envoy() {
     return 1
   fi
   envoy_version="$(echo "$envoy_version" | grep -m1 version | sed 's/^ *//')"
-  if ! docker run --rm "${run[@]}" --mode validate -c /run-dir/envoy.yaml >"$dir/envoy-validate.log" 2>&1; then
+  if [[ -z "${LAUNCH_SKIP_VALIDATE:-}" ]] && ! docker run --rm "${run[@]}" --mode validate -c /run-dir/envoy.yaml >"$dir/envoy-validate.log" 2>&1; then
     say "Envoy rejects the generated config ($dir/envoy.yaml):"
     grep -E 'critical|error' "$dir/envoy-validate.log" | cut -c1-600 | head -5 >&2
     grep -q "could not find @type.*cql_proxy" "$dir/envoy-validate.log" &&
@@ -563,6 +626,16 @@ launch_envoy() {
   say "Envoy did not become ready at http://$ip:$ADMIN_PORT/ready; last log lines:"
   { tail -n 15 "$dir/envoy.log" 2>/dev/null; docker logs --tail 15 "$name" 2>&1; } | cut -c1-400 >&2
   return 1
+}
+
+# The SDS secret files of a normal start, from the test PKI: publish_secrets <directory>.
+publish_secrets() {
+  local pub="$root/testbed/tls/publish-sds-secret.sh"
+  "$pub" "$1" upstream_ca ca "$TLS_DIR/ca.crt" &&
+  "$pub" "$1" envoy_client cert "$TLS_DIR/envoy/client.crt" "$TLS_DIR/envoy/client.key" &&
+  "$pub" "$1" envoy_client_untrusted cert "$TLS_DIR/envoy/untrusted-client.crt" "$TLS_DIR/envoy/untrusted-client.key" &&
+  "$pub" "$1" downstream_ca ca "$TLS_DIR/ca.crt" &&
+  "$pub" "$1" envoy_server cert "$TLS_DIR/envoy/server.crt" "$TLS_DIR/envoy/server.key"
 }
 
 # The deliberately broken Envoy of the tls scenario: start_fault_proxy <fault> <directory>.
@@ -643,6 +716,14 @@ start_proxy() {
       local ids; ids="$(node_host_ids)" || return 1
       gen+=(--advertise "$advertise" --host-ids "$ids")
       [[ -n "$TOPOLOGY_TEMPLATE" ]] && gen+=(--topology-template "$TOPOLOGY_TEMPLATE")
+    fi
+    if [[ "$TLS_MODE" != off && "$TLS_SECRETS" == sds ]]; then
+      SDS_HOST_DIR="$RUN/sds"
+      publish_secrets "$SDS_HOST_DIR" || { say "writing the SDS secret files failed"; return 1; }
+    fi
+    if want_rotation; then
+      if [[ "$PROXY_LAYOUT" == address ]]; then gen+=(--probe "$PROXY_IP:$PROBE_PORT,$PROBE_IP:$NODE_CQL_PORT,DNS:cassandra1")
+      else gen+=(--probe "0.0.0.0:$PROBE_PORT,$PROBE_IP:$NODE_CQL_PORT,DNS:cassandra1"); fi
     fi
     : >"$RUN/access.log"
     proxy_started=1
@@ -853,6 +934,13 @@ scenario_failover() {
           --scenario failover --duration 3600 >/dev/null
         started+="${started:+,}$driver"
       done
+      # Cassandra's own DOWN and UP events, as a client registered on a surviving node gets them
+      # (straight from the node): the reference for which signal each driver acted on.
+      local survivor="${NODE_IPS[n % 3]}" etls=() epid
+      needs_tls "$survivor" && etls=(--tls-ca "$TLS_DIR/ca.crt" --tls-cert "$TLS_DIR/clients/admin.crt" --tls-key "$TLS_DIR/clients/admin.key")
+      python3 "$lib/cqlevents.py" --host "$survivor" --port "$NODE_CQL_PORT" --user "$RW_ROLE" --pass "$RW_PASS" "${etls[@]}" \
+        >"$dir/events-$mode-rep$rep.log" 2>&1 &
+      epid=$!
       say "failover $mode rep $rep: $started reading through $host:$port; warming up ${FAILOVER_WARM_SECS}s"
       sleep "$FAILOVER_WARM_SECS"
       t_kill="$(now_ms)"; docker kill "$victim" >/dev/null
@@ -880,6 +968,7 @@ scenario_failover() {
         docker logs "cqltb-px-$$-fo-$driver" >"$dir/$driver-$mode-rep$rep.log" 2>&1 || true
         docker rm -f "cqltb-px-$$-fo-$driver" >/dev/null 2>&1 || true
       done
+      kill "$epid" 2>/dev/null || true; wait "$epid" 2>/dev/null || true
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rep" "$mode" "$host:$port" "$victim_ip:$NODE_CQL_PORT" "$started" "$t_kill" "$t_start" "$t_ready" "$t_end" >>"$dir/rounds.tsv"
       wait_node_healthy "$victim" || { say "$victim is not healthy again"; return 1; }
       sleep 10   # let gossip settle before the next kill
@@ -950,6 +1039,223 @@ scenario_tls() {
   python3 "$report" tls --run "$RUN"
 }
 
+scenario_rotation() {
+  local dir="$RUN/rotation" sds="$RUN/sds" admin="http://$PROXY_IP:$ADMIN_PORT" driver i
+  local pki="$RUN/rotation/pki" rec="$RUN/rotation/steps.jsonl" base="$RUN/rotation/.stats-base.json"
+  local pub="$root/testbed/tls/publish-sds-secret.sh" both=0
+  [[ "$TLS_MODE" == both ]] && both=1
+  mkdir -p "$dir" "$pki"; : >"$rec"
+  ensure_probe_table
+  local counters='^sds\.|ssl_context_update_by_sds|context_secrets_not_ready'
+
+  # Second generations (same identity and SANs, new key and serial), a server certificate nobody
+  # trusts, and a client certificate from a second CA that is only trusted once it is in the bundle.
+  "$root/testbed/tls/gen-certs.sh" --issue envoy-client "$pki/client-gen2"
+  "$root/testbed/tls/gen-certs.sh" --issue envoy-server "$pki/server-gen2"
+  "$root/testbed/tls/gen-certs.sh" --issue envoy-server "$pki/server-untrusted" other-ca
+  "$root/testbed/tls/gen-certs.sh" --issue client-orders "$pki/orders-ca2" ca2
+  serial() { openssl x509 -in "$1" -noout -serial | cut -d= -f2; }
+  local c1 c2 cu s1 s2 su ca1 ca2
+  c1="$(serial "$TLS_DIR/envoy/client.crt")"; c2="$(serial "$pki/client-gen2.crt")"; cu="$(serial "$TLS_DIR/envoy/untrusted-client.crt")"
+  s1="$(serial "$TLS_DIR/envoy/server.crt")"; s2="$(serial "$pki/server-gen2.crt")"; su="$(serial "$pki/server-untrusted.crt")"
+  ca1="$(serial "$TLS_DIR/ca.crt")"; ca2="$(serial "$TLS_DIR/ca2.crt")"
+  python3 "$report" init --run "$RUN" "rotation_hold_secs=$ROTATION_HOLD_SECS" \
+    "rotation_serials@json={\"client_gen1\":\"$c1\",\"client_gen2\":\"$c2\",\"client_untrusted\":\"$cu\",\"server_gen1\":\"$s1\",\"server_gen2\":\"$s2\",\"server_untrusted\":\"$su\",\"ca\":\"$ca1\",\"ca2\":\"$ca2\"}"
+
+  # How the probes of this host reach the proxy: like any client of the mode.
+  local ctls=() ca2tls=()
+  if (( both )); then
+    ctls=(--tls-ca "$TLS_DIR/ca.crt" --tls-cert "$TLS_DIR/clients/$CLIENT_CERT.crt" --tls-key "$TLS_DIR/clients/$CLIENT_CERT.key")
+    ca2tls=(--tls-ca "$TLS_DIR/ca.crt" --tls-cert "$pki/orders-ca2.crt" --tls-key "$pki/orders-ca2.key")
+  fi
+  rp() { python3 "$lib/rotprobe.py" "$@" --record "$rec"; }
+  mark() { printf '%s\t%s\n' "$1" "$(now_ms)" >>"$dir/marks.tsv"; }
+  # cql <step> <what> <ok|fail> [more rotprobe options]: a new connection through the contact address
+  cql() { local st="$1" what="$2" exp="$3"; shift 3
+          rp cql --step "$st" --what "$what" --host "$PROXY_IP" --port "$CONTACT_PORT" "${ctls[@]}" --expect "$exp" "$@"; }
+  # presented <step> <what> <serial>: the client certificate a new upstream connection presents
+  presented() { rp upstream --step "$1" --what "$2" --host "$PROXY_IP" --port "$PROBE_PORT" "${ctls[@]}" --expect-serial "$3"; }
+  loaded() { local st="$1" what="$2"; shift 2; rp certs --step "$st" --what "$what" --admin "$admin" "$@"; }
+  counters_before() { rp stats --step - --admin "$admin" --name "$counters" --save "$base"; }
+  counted() { local st="$1" what="$2"; shift 2; local e=() x; for x in "$@"; do e+=(--expect "$x"); done
+              rp stats --step "$st" --what "$what" --admin "$admin" --name "$counters" --baseline "$base" "${e[@]}"; }
+  printf 'mark\tms\n' >"$dir/marks.tsv"
+
+  # The test TLS server behind the probe listener. It requires a client certificate of the test
+  # CA and answers with a page that contains the certificate it was shown.
+  docker image inspect "$OPENSSL_IMAGE" >/dev/null 2>&1 || docker build -q -t cqltb-workload-python "$root/workloads/python" >/dev/null
+  docker run -d --name "$probe_name" --label "$label" --network "$NETWORK" --ip "$PROBE_IP" --security-opt label=disable \
+    -v "$TLS_DIR:/tls:ro" --entrypoint openssl "$OPENSSL_IMAGE" s_server -accept "$NODE_CQL_PORT" -www -quiet \
+    -cert /tls/nodes/cassandra1.crt -key /tls/nodes/cassandra1.key -CAfile /tls/ca.crt -Verify 1 >/dev/null
+  wait_tcp "$PROBE_IP" "$NODE_CQL_PORT" 15 || { say "the test TLS server does not listen on $PROBE_IP:$NODE_CQL_PORT"; return 1; }
+
+  # The steady load: every driver's read loop through the contact address, for the whole scenario.
+  for driver in $DRIVERS; do
+    DOCKER_OPTS=(-d)
+    workload_container "$driver" "cqltb-px-$$-rot-$driver" "$PROXY_IP" "$CONTACT_PORT" --proto "$(top_proto "$driver")" \
+      --scenario failover --duration 3600 >/dev/null
+  done
+  say "rotation: $DRIVERS reading through $PROXY_IP:$CONTACT_PORT; warming up ${ROTATION_WARM_SECS}s"
+  sleep "$ROTATION_WARM_SECS"
+
+  loaded baseline "Envoy has the first generation loaded" --want-chain "$c1" --want-ca "$ca1" $( (( both )) && echo --want-chain "$s1")
+  presented baseline "the client certificate a new upstream connection presents" "$c1"
+  cql baseline "a new connection through the contact address works" ok $( (( both )) && echo --want-server-serial "$s1")
+  mark first_swap
+
+  # 1. Envoy's client certificate, second generation.
+  counters_before
+  "$pub" "$sds" envoy_client cert "$pki/client-gen2.crt" "$pki/client-gen2.key"
+  loaded rotate-client "Envoy loads the new client certificate without a restart" --want-chain "$c2" --not-chain "$c1" --wait 10
+  counted rotate-client "SDS counters" 'sds\.envoy_client\.update_success=1' 'sds\.envoy_client\.update_rejected=0' \
+    'cassandra_contact\.client_ssl_socket_factory\.ssl_context_update_by_sds=>0'
+  presented rotate-client "a new upstream connection presents the new certificate" "$c2"
+  cql rotate-client "Cassandra accepts a new connection made with it" ok
+  mark client_rotated
+  sleep 2
+
+  # 2. Envoy's server certificate, second generation.
+  if (( both )); then
+    counters_before
+    "$pub" "$sds" envoy_server cert "$pki/server-gen2.crt" "$pki/server-gen2.key"
+    loaded rotate-server "Envoy loads the new server certificate without a restart" --want-chain "$s2" --not-chain "$s1" --wait 10
+    counted rotate-server "SDS counters" 'sds\.envoy_server\.update_success=1' 'server_ssl_socket_factory\.ssl_context_update_by_sds=>0'
+    cql rotate-server "a new client handshake sees the new certificate, and the connection works" ok --want-server-serial "$s2"
+    sleep 2
+  fi
+
+  # 3. A client certificate the nodes do not trust: new connections fail, old ones carry on
+  #    (the workloads' logs), and a good certificate repairs it.
+  mark untrusted_client_begin
+  "$pub" "$sds" envoy_client cert "$TLS_DIR/envoy/untrusted-client.crt" "$TLS_DIR/envoy/untrusted-client.key"
+  loaded untrusted-client "Envoy loads it (it cannot know what the nodes trust)" --want-chain "$cu" --not-chain "$c2" --wait 10
+  cql untrusted-client "a new connection fails: Cassandra refuses Envoy's certificate" fail
+  sleep "$ROTATION_HOLD_SECS"
+  cql untrusted-client "still failing after ${ROTATION_HOLD_SECS}s" fail
+  "$pub" "$sds" envoy_client cert "$pki/client-gen2.crt" "$pki/client-gen2.key"
+  loaded untrusted-client "the good certificate is loaded again" --want-chain "$c2" --not-chain "$cu" --wait 10
+  cql untrusted-client "new connections work again" ok --retry 10
+  presented untrusted-client "and present the good certificate" "$c2"
+  mark untrusted_client_end
+
+  # 4. A server certificate the clients do not trust.
+  if (( both )); then
+    mark untrusted_server_begin
+    "$pub" "$sds" envoy_server cert "$pki/server-untrusted.crt" "$pki/server-untrusted.key"
+    loaded untrusted-server "Envoy loads it" --want-chain "$su" --not-chain "$s2" --wait 10
+    cql untrusted-server "a new client refuses Envoy's certificate" fail
+    sleep "$ROTATION_HOLD_SECS"
+    "$pub" "$sds" envoy_server cert "$pki/server-gen2.crt" "$pki/server-gen2.key"
+    loaded untrusted-server "the good certificate is loaded again" --want-chain "$s2" --not-chain "$su" --wait 10
+    cql untrusted-server "new clients connect again" ok --want-server-serial "$s2" --retry 10
+    mark untrusted_server_end
+  fi
+
+  # 5. Secret files Envoy cannot use: each is renamed into place like a good one.
+  counters_before
+  printf 'resources: [this is: not, valid yaml\n' >"$sds/.broken"; mv -f "$sds/.broken" "$sds/envoy_client.yaml"; sleep 1.5
+  counted malformed-yaml "a file that is not YAML is counted as a failed update" 'sds\.envoy_client\.update_failure=1' 'sds\.envoy_client\.update_success=0'
+  loaded malformed-yaml "the previous certificate stays loaded" --want-chain "$c2"
+  cql malformed-yaml "new connections still work" ok
+  presented malformed-yaml "and present the previous certificate" "$c2"
+  counters_before
+  : >"$sds/.broken"; mv -f "$sds/.broken" "$sds/envoy_client.yaml"; sleep 1.5
+  counted empty-file "an empty file is counted as a failed update" 'sds\.envoy_client\.update_failure=1' 'sds\.envoy_client\.update_success=0'
+  loaded empty-file "the previous certificate stays loaded" --want-chain "$c2"
+  cql empty-file "new connections still work" ok
+  counters_before
+  "$pub" "$sds" envoy_client cert "$TLS_DIR/envoy/client.crt" "$pki/client-gen2.key"; sleep 1.5   # gen1 certificate, gen2 key
+  counted key-mismatch "a certificate with another certificate's key is rejected" 'sds\.envoy_client\.update_rejected=1' 'sds\.envoy_client\.update_success=0'
+  loaded key-mismatch "the previous certificate stays loaded" --want-chain "$c2" --not-chain "$c1"
+  cql key-mismatch "new connections still work" ok
+  counters_before
+  "$pub" "$sds" envoy_client cert "$pki/client-gen2.crt" "$pki/client-gen2.key"; sleep 1
+  counted key-mismatch "a good file afterwards is accepted" 'sds\.envoy_client\.update_success=1'
+  # Not a rename: the file is rewritten in place, as a careless hook would do it.
+  counters_before
+  "$pub" "$dir/.scratch" envoy_client cert "$TLS_DIR/envoy/client.crt" "$TLS_DIR/envoy/client.key"
+  cat "$dir/.scratch/envoy_client.yaml" >"$sds/envoy_client.yaml"; sleep 2
+  counted rewrite-in-place "a file rewritten in place (no rename) is not noticed" 'sds\.envoy_client\.update_attempt=0'
+  loaded rewrite-in-place "the certificate in the file (first generation) is not loaded" --want-chain "$c2" --not-chain "$c1"
+  "$pub" "$sds" envoy_client cert "$pki/client-gen2.crt" "$pki/client-gen2.key"; sleep 1
+
+  # 6. CA bundles. Upstream: a second CA next to the first changes nothing for the nodes; a
+  #    bundle without the nodes' CA makes new connections fail until the CA is back.
+  counters_before
+  "$pub" "$sds" upstream_ca ca "$TLS_DIR/ca.crt" "$TLS_DIR/ca2.crt"
+  loaded ca-upstream "Envoy loads a bundle with a second CA" --want-ca "$ca1" --want-ca "$ca2" --wait 10
+  counted ca-upstream "SDS counters" 'sds\.upstream_ca\.update_success=1'
+  cql ca-upstream "new connections work with the larger bundle" ok
+  mark upstream_ca_dropped_begin
+  "$pub" "$sds" upstream_ca ca "$TLS_DIR/ca2.crt"; sleep 1
+  cql ca-upstream "with a bundle that lacks the nodes' CA, new connections fail" fail
+  sleep "$ROTATION_HOLD_SECS"
+  "$pub" "$sds" upstream_ca ca "$TLS_DIR/ca.crt"
+  # With CONTACT_LB=source_ip the contact cluster has a health check, which also needs the CA:
+  # the nodes count as unhealthy until the next check has passed with the bundle that is back.
+  cql ca-upstream "and work again when it is back (after the next health check, where there is one)" ok --retry 10
+  mark upstream_ca_dropped_end
+  if (( both )); then
+    # Downstream: a client whose certificate is from the second CA is refused until that CA is
+    # in the bundle, and again once it is taken out.
+    rp cql --step ca-downstream --what "a client of the second CA is refused before the bundle has it" \
+      --host "$PROXY_IP" --port "$CONTACT_PORT" "${ca2tls[@]}" --expect fail
+    counters_before
+    "$pub" "$sds" downstream_ca ca "$TLS_DIR/ca.crt" "$TLS_DIR/ca2.crt"; sleep 1
+    counted ca-downstream "SDS counters" 'sds\.downstream_ca\.update_success=1'
+    rp cql --step ca-downstream --what "the same client connects once the second CA is in the bundle" \
+      --host "$PROXY_IP" --port "$CONTACT_PORT" "${ca2tls[@]}" --expect ok
+    cql ca-downstream "clients of the first CA still connect" ok
+    "$pub" "$sds" downstream_ca ca "$TLS_DIR/ca.crt"; sleep 1
+    rp cql --step ca-downstream --what "and it is refused again when the CA is taken out" \
+      --host "$PROXY_IP" --port "$CONTACT_PORT" "${ca2tls[@]}" --expect fail
+  fi
+  mark end_swaps
+  sleep 3
+
+  for driver in $DRIVERS; do
+    docker logs "cqltb-px-$$-rot-$driver" >"$dir/steady-$driver.log" 2>&1 || true
+    docker rm -f "cqltb-px-$$-rot-$driver" >/dev/null 2>&1 || true
+  done
+  mark steady_stopped
+  docker rm -f "$probe_name" >/dev/null 2>&1 || true
+  sleep 3   # access log lines are written when a connection closes and flushed every 500 ms
+  cp "$RUN/access.log" "$dir/access.log"
+  curl -sf -m 10 "$admin/certs" -o "$dir/certs-end.json" || true
+
+  # 7. An Envoy that is started before its secrets are there (a second one, at TLS_FAULT_IP).
+  local late="$dir/late" out fadmin="http://$TLS_FAULT_IP:$ADMIN_PORT" names="upstream_ca envoy_client"
+  (( both )) && names+=" downstream_ca envoy_server"
+  mkdir -p "$late/sds"
+  SDS_HOST_DIR="$late/sds"
+  if out="$(start_fault_proxy none "$late" 2>&1)"; then
+    rp note --step start-without-files --what "Envoy started although no secret file exists" --pass false --detail "it runs"
+    stop_fault_proxy "$late"
+  else
+    rp note --step start-without-files --what "with no secret files at all, Envoy refuses the config and does not start" --pass true \
+      --detail "$(grep -h -m1 -o 'paths must refer to an existing path[^`]*' "$late/envoy-validate.log" "$late/envoy.log" 2>/dev/null | head -1 | cut -c1-200)"
+    docker rm -f "$fault_name" >/dev/null 2>&1 || true
+  fi
+  for i in $names; do : >"$late/sds/$i.yaml"; done   # the files exist, with nothing in them
+  LAUNCH_SKIP_VALIDATE=1 start_fault_proxy none "$late" ||
+    { rp note --step start-with-empty-files --what "Envoy starts with empty secret files" --pass false --detail "it did not become ready"; }
+  if [[ "$(curl -s -m 2 "$fadmin/ready")" == LIVE* ]]; then
+    rp note --step start-with-empty-files --what "with empty secret files Envoy starts and reports LIVE" --pass true --detail "listeners are up"
+    rp cql --step start-with-empty-files --what "but refuses connections while it has no secrets" \
+      --host "$TLS_FAULT_IP" --port "$CONTACT_PORT" "${ctls[@]}" --expect fail
+    rp stats --step start-with-empty-files --what "counted as secrets not ready" --admin "$fadmin" --name 'context_secrets_not_ready|^sds\..*update_failure' \
+      --expect 'context_secrets_not_ready=>0'
+    SDS_HOST_DIR="$late/sds"; publish_secrets "$late/sds"
+    rp cql --step start-with-empty-files --what "once the files are published it serves, without a restart" \
+      --host "$TLS_FAULT_IP" --port "$CONTACT_PORT" "${ctls[@]}" --expect ok --retry 10
+  fi
+  stop_fault_proxy "$late"
+  SDS_HOST_DIR="$RUN/sds"
+
+  proxy_alive
+  python3 "$report" rotation --run "$RUN"
+}
+
 # ---- main -----------------------------------------------------------------------------------------
 
 (( $# )) || usage
@@ -957,8 +1263,9 @@ scenarios=()
 for s in "$@"; do
   case "$s" in
     all) scenarios+=(passthrough audit stats mirrored bench failover)
-         [[ "$TLS_MODE" != off ]] && scenarios+=(tls) ;;
-    passthrough|audit|stats|mirrored|bench|failover|tls) scenarios+=("$s") ;;
+         [[ "$TLS_MODE" != off ]] && scenarios+=(tls)
+         [[ "$TLS_MODE" != off && "$TLS_SECRETS" == sds ]] && scenarios+=(rotation) ;;
+    passthrough|audit|stats|mirrored|bench|failover|tls|rotation) scenarios+=("$s") ;;
     -h|--help|help) usage ;;
     *) say "unknown scenario '$s'"; usage ;;
   esac
@@ -976,7 +1283,7 @@ trap 'exit 130' INT TERM
 expect_all_proxied=0; [[ "$TOPOLOGY_MODE" != passthrough ]] && expect_all_proxied=1
 python3 "$report" init --run "$RUN" \
   "proxy_kind=$PROXY_KIND" "proxy_ip=$PROXY_IP" "contact_port=$CONTACT_PORT" "admin_port=$ADMIN_PORT" \
-  "proxy_layout=$PROXY_LAYOUT" "contact_endpoint=$PROXY_IP:$CONTACT_PORT" "tls_mode=$TLS_MODE" "testbed_tls=$TESTBED_TLS" "upstream_connect=$UPSTREAM_CONNECT" \
+  "proxy_layout=$PROXY_LAYOUT" "contact_endpoint=$PROXY_IP:$CONTACT_PORT" "tls_mode=$TLS_MODE" "testbed_tls=$TESTBED_TLS" "upstream_connect=$UPSTREAM_CONNECT" "tls_secrets=$TLS_SECRETS" "contact_lb=$CONTACT_LB" \
   "node_endpoints@json=[\"$(node_ep 1)\",\"$(node_ep 2)\",\"$(node_ep 3)\"]" \
   "nodes@json=[\"${NODE_IPS[0]}\",\"${NODE_IPS[1]}\",\"${NODE_IPS[2]}\"]" \
   "driver_ips@json={\"gocql\":\"${DRIVER_IP[gocql]}\",\"python\":\"${DRIVER_IP[python]}\",\"java\":\"${DRIVER_IP[java]}\",\"node\":\"${DRIVER_IP[node]}\"}" \
@@ -1012,6 +1319,9 @@ for s in "${scenarios[@]}"; do
       [[ "$PROXY_KIND" == envoy && "$CQL_FILTER" != on ]] && skip="CQL_FILTER=off: no cql_proxy filter in the listeners" ;;
     mirrored)
       [[ "$PROXY_KIND" == envoy ]] || skip="the $PROXY_KIND stand-in has no access log and rewrites nothing; needs PROXY_KIND=envoy" ;;
+    rotation)
+      if [[ "$TLS_MODE" == off ]]; then skip="TLS_MODE=off: no certificates to rotate (set TLS_MODE=upstream or both, on the TLS test bed)"
+      elif [[ "$TLS_SECRETS" != sds ]]; then skip="TLS_SECRETS=static: Envoy reads certificate files once, at startup; rotation needs TLS_SECRETS=sds"; fi ;;
     tls)
       [[ "$TLS_MODE" != off ]] || skip="TLS_MODE=off: nothing to check (set TLS_MODE=upstream or both, on the TLS test bed)" ;;
   esac

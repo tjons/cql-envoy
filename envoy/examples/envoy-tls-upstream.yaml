@@ -32,7 +32,12 @@
 #     --topology-template envoy/examples/proxied-topology.tmpl --host-ids <id1,id2,id3> --freebind \
 #     --nodes 172.30.42.11:9042,172.30.42.12:9042,172.30.42.13:9042 \
 #     --contact-listen 172.30.42.50:9042 --node-listen 172.30.42.51:9042,172.30.42.52:9042,172.30.42.53:9042 \
-#     --admin-port 9901 --access-log /dev/stdout
+#     --admin-port 9901 --access-log /dev/stdout --contact-lb source_ip
+#
+# The contact address sends every connection of one client address to one node (tcp_proxy
+# hash_policy source_ip, a MAGLEV cluster, a TCP health check that takes a dead node out of the
+# hash): a driver takes the contact address for the address of the node its control connection
+# reached and opens that node's pool there too (PLAN.md section 4.4).
 # which is what scripts/proxied.sh runs for TLS_MODE=upstream TOPOLOGY_MODE=mirrored
 # TOPOLOGY_TEMPLATE=envoy/examples/proxied-topology.tmpl.
 admin:
@@ -85,6 +90,13 @@ static_resources:
           "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
           stat_prefix: cql_contact
           cluster: cassandra_contact
+          # The contact address only (--contact-lb source_ip). A driver takes the contact
+          # address for the address of whichever node its control connection reached and
+          # opens that node's pool here too (PLAN 4.4), so every connection of one
+          # client must reach the same node: the node is chosen by a hash of the
+          # client's address, on a consistent-hash cluster (below).
+          hash_policy:
+          - source_ip: {}
           access_log:
           - name: envoy.access_loggers.file
             typed_config:
@@ -327,7 +339,20 @@ static_resources:
   - name: cassandra_contact
     type: STATIC
     connect_timeout: 5s
-    lb_policy: ROUND_ROBIN
+    lb_policy: MAGLEV
+    # With a consistent hash a client keeps being sent to its node, also when the
+    # node is dead. Only a host Envoy knows to be unhealthy leaves the hash table
+    # (the client then moves to another node, and back when it returns). Never
+    # fall back to "all hosts" when most are down (panic mode).
+    health_checks:
+    - timeout: 1s
+      interval: 2s
+      unhealthy_threshold: 2
+      healthy_threshold: 1
+      no_traffic_interval: 2s
+      tcp_health_check: {}
+    common_lb_config:
+      healthy_panic_threshold: { value: 0 }
     # One transport socket per node, chosen by the endpoint's metadata.
     transport_socket_matches:
     - name: node1
@@ -342,9 +367,9 @@ static_resources:
             tls_certificates:
             - certificate_chain: { filename: /tls/envoy/client.crt }
               private_key: { filename: /tls/envoy/client.key }
+            # The node's own identity, not "some certificate of the CA".
             validation_context:
               trusted_ca: { filename: /tls/ca.crt }
-              # The node's own identity, not "some certificate of the CA".
               match_typed_subject_alt_names:
               - san_type: IP_ADDRESS
                 matcher: { exact: "172.30.42.11" }
@@ -360,9 +385,9 @@ static_resources:
             tls_certificates:
             - certificate_chain: { filename: /tls/envoy/client.crt }
               private_key: { filename: /tls/envoy/client.key }
+            # The node's own identity, not "some certificate of the CA".
             validation_context:
               trusted_ca: { filename: /tls/ca.crt }
-              # The node's own identity, not "some certificate of the CA".
               match_typed_subject_alt_names:
               - san_type: IP_ADDRESS
                 matcher: { exact: "172.30.42.12" }
@@ -378,9 +403,9 @@ static_resources:
             tls_certificates:
             - certificate_chain: { filename: /tls/envoy/client.crt }
               private_key: { filename: /tls/envoy/client.key }
+            # The node's own identity, not "some certificate of the CA".
             validation_context:
               trusted_ca: { filename: /tls/ca.crt }
-              # The node's own identity, not "some certificate of the CA".
               match_typed_subject_alt_names:
               - san_type: IP_ADDRESS
                 matcher: { exact: "172.30.42.13" }
@@ -443,9 +468,9 @@ static_resources:
             tls_certificates:
             - certificate_chain: { filename: /tls/envoy/client.crt }
               private_key: { filename: /tls/envoy/client.key }
+            # The node's own identity, not "some certificate of the CA".
             validation_context:
               trusted_ca: { filename: /tls/ca.crt }
-              # The node's own identity, not "some certificate of the CA".
               match_typed_subject_alt_names:
               - san_type: IP_ADDRESS
                 matcher: { exact: "172.30.42.11" }
@@ -492,9 +517,9 @@ static_resources:
             tls_certificates:
             - certificate_chain: { filename: /tls/envoy/client.crt }
               private_key: { filename: /tls/envoy/client.key }
+            # The node's own identity, not "some certificate of the CA".
             validation_context:
               trusted_ca: { filename: /tls/ca.crt }
-              # The node's own identity, not "some certificate of the CA".
               match_typed_subject_alt_names:
               - san_type: IP_ADDRESS
                 matcher: { exact: "172.30.42.12" }
@@ -541,9 +566,9 @@ static_resources:
             tls_certificates:
             - certificate_chain: { filename: /tls/envoy/client.crt }
               private_key: { filename: /tls/envoy/client.key }
+            # The node's own identity, not "some certificate of the CA".
             validation_context:
               trusted_ca: { filename: /tls/ca.crt }
-              # The node's own identity, not "some certificate of the CA".
               match_typed_subject_alt_names:
               - san_type: IP_ADDRESS
                 matcher: { exact: "172.30.42.13" }

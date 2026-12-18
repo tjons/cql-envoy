@@ -7,6 +7,16 @@
 #   testbed/tls/gen-certs.sh            generate what is missing (a no-op when complete)
 #   testbed/tls/gen-certs.sh --force    throw everything away and start again
 #   testbed/tls/gen-certs.sh --check    exit 0 if complete, 1 if not; writes nothing
+#   testbed/tls/gen-certs.sh --issue <identity> <out> [<ca>]
+#                                       another generation of a certificate, for rotation
+#                                       tests: a new key and serial, the same subject and
+#                                       SANs, written to <out>.crt and <out>.key (certs/ is
+#                                       not changed). <identity>: envoy-client, envoy-server
+#                                       (the SANs of the current envoy/server.crt) or
+#                                       client-orders. <ca>: ca (default), other-ca, or ca2:
+#                                       a further CA of the same trust domain that nothing
+#                                       trusts until its certificate (certs/ca2.crt, made on
+#                                       first use) is added to a CA bundle.
 #
 # --force gives a new CA: a running TLS test bed keeps the old one until its
 # containers are recreated (docker compose ... up -d --force-recreate ...).
@@ -81,8 +91,47 @@ complete() {
   done
 }
 
+# issue <identity> <output path without extension> [<ca base name>]
+issue() {
+  local id="${1:?identity}" base="${2:?output path}" ca="${3:-ca}" cn eku san tmp
+  command -v openssl >/dev/null || { say "openssl is not installed"; exit 2; }
+  [[ -s "$out/ca.key" ]] || { say "no CA in $out yet: run gen-certs.sh without arguments first"; exit 1; }
+  case "$ca" in
+    ca|other-ca) ;;
+    ca2)
+      if [[ ! -s "$out/ca2.key" ]]; then
+        openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$out/ca2.key" 2>/dev/null
+        openssl req -x509 -new -key "$out/ca2.key" -sha256 -days "$DAYS" -subj "/O=cqltb/CN=cqltb test CA, second generation" \
+          -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -out "$out/ca2.crt"
+        chmod a+r "$out/ca2.key" "$out/ca2.crt"
+      fi ;;
+    *) say "--issue: the CA is ca, other-ca or ca2"; exit 2 ;;
+  esac
+  case "$id" in
+    envoy-client)  cn=cql-proxy; eku=clientAuth; san="URI:spiffe://$TRUST_DOMAIN/ns/proxy/sa/envoy" ;;
+    client-orders) cn=orders;    eku=clientAuth; san="URI:spiffe://$TRUST_DOMAIN/ns/apps/sa/orders" ;;
+    envoy-server)  cn=cql-proxy; eku=serverAuth
+      # Exactly what the current certificate covers, so every address a driver dials still matches.
+      san="$(openssl x509 -in "$out/envoy/server.crt" -noout -ext subjectAltName | sed -n 2p | sed 's/^ *//; s/IP Address:/IP:/g; s/, */,/g')"
+      [[ -n "$san" ]] || { say "cannot read the SANs of $out/envoy/server.crt"; exit 1; } ;;
+    *) say "--issue: the identity is envoy-client, envoy-server or client-orders"; exit 2 ;;
+  esac
+  tmp="$(mktemp -d)"
+  mkdir -p "$(dirname "$base")"
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$base.key" 2>/dev/null
+  openssl req -new -key "$base.key" -subj "/O=cqltb/CN=$cn" -out "$tmp/req.csr"
+  printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=%s\nsubjectAltName=%s\n' \
+    "$eku" "$san" >"$tmp/ext.cnf"
+  # A random serial per certificate: that is what tells the generations apart.
+  openssl x509 -req -in "$tmp/req.csr" -CA "$out/$ca.crt" -CAkey "$out/$ca.key" -set_serial "0x$(openssl rand -hex 16)" \
+    -days "$DAYS" -sha256 -extfile "$tmp/ext.cnf" -out "$base.crt" 2>/dev/null
+  rm -rf "$tmp"
+  chmod a+r "$base.crt" "$base.key"
+}
+
 case "${1:-}" in
   --check) complete; exit $? ;;
+  --issue) shift; issue "$@"; exit 0 ;;
   --force) rm -rf "$out" ;;
   "") ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//' >&2; exit 2 ;;

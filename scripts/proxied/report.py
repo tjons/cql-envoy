@@ -10,6 +10,7 @@ each reads <run>/<scenario>/ and writes result.json and result.txt there.
   report.py mirrored    --run DIR
   report.py failover    --run DIR
   report.py tls         --run DIR
+  report.py rotation    --run DIR
   report.py skip        --run DIR --scenario S --reason TEXT
   report.py summary     --run DIR                 merge into summary.json / summary.txt
 
@@ -773,6 +774,12 @@ def cmd_mirrored(a):
         # PLAN 4.4: every driver takes the contact address for the address of the node its control
         # connection reached, and opens that node's pool there too.
         row["contact_pool_split"] = len(row["contact_endpoint_upstreams"]) > 1
+        # The node this client's contact connections reached, and the per-node endpoint that
+        # stands for the same node: the one endpoint the driver has no reason to dial.
+        reached = sorted(u.rsplit(":", 1)[0] for u in row["contact_endpoint_upstreams"] if u and u != "None")
+        row["contact_nodes"] = reached
+        row["contact_node_endpoint"] = (node_eps[cfg["nodes"].index(reached[0])]
+                                        if len(reached) == 1 and reached[0] in cfg["nodes"] else None)
         drivers.append(row)
         lines.append(f"  {c['driver']:<7} {c['case']:<10} hosts the driver believes it has: {hosts if hosts else 'not printed by this workload'}")
         lines.append(f"          contact {contact}: {len(on_contact)} connections -> nodes {row['contact_endpoint_upstreams']}")
@@ -796,19 +803,48 @@ def cmd_mirrored(a):
                 "proxy endpoint. The drivers\nlearned the nodes' real addresses and opened their pools around the proxy, "
                 "which is what a proxy that passes\ntopology through gives.")
     else:
+        # PLAN 4.4: a driver takes the contact address for the address of the node its control
+        # connection reached. It then has no host at that node's own endpoint and opens that node's
+        # pool at the contact address. That is correct as long as every contact connection of the
+        # client reaches that one node (CONTACT_LB=source_ip); it is the real problem when they
+        # reach several (round robin).
         for r in modern:
-            missing = [ep for ep, n in r["node_endpoint_connections"].items() if not n]
+            own = r["contact_node_endpoint"]
+            if r["contact_pool_split"]:
+                problems.append(f"{r['driver']}: its {r['contact_endpoint_connections']} contact connections reached "
+                                f"{len(r['contact_nodes'])} nodes {r['contact_endpoint_upstreams']}, while the driver takes "
+                                "them all for one node (PLAN 4.4; CONTACT_LB=source_ip keeps a client on one node)")
+            missing = [ep for ep, n in r["node_endpoint_connections"].items() if not n and ep != own]
             if missing:
-                problems.append(f"{r['driver']}: no connection to node endpoint(s) {missing}")
+                problems.append(f"{r['driver']}: no connection to node endpoint(s) {missing}"
+                                + (f" (only {own}, the endpoint of its contact node, may be missing)" if own else ""))
             if r["logins_around_proxy"]:
                 problems.append(f"{r['driver']}: {r['logins_around_proxy']} logins reached "
                                 f"{r['nodes_reached_around_proxy']} around the proxy")
+            hosts = r["hosts_seen_by_driver"]
+            if hosts is not None and own:
+                want = sorted({contact} | {ep for ep in node_eps if ep != own})
+                got = sorted({h.lstrip("/") for h in hosts})
+                r["hosts_expected"] = want
+                # A driver that also dials its contact node's own endpoint is not wrong either.
+                if got != want and got != sorted(set(want) | {own}):
+                    problems.append(f"{r['driver']}: believes its hosts are {got}; with contact node "
+                                    f"{r['contact_nodes'][0]} they should be {want}")
+            if own:
+                n = r["node_endpoint_connections"].get(own, 0)
+                lines.append(f"  {r['driver']:<7} contact node {r['contact_nodes'][0]}: all {r['contact_endpoint_connections']} contact "
+                             f"connections; its own endpoint {own} has {n} connection(s)"
+                             + ("" if n else ", as expected: the driver knows that node as the contact address"))
         status = "fail" if problems else "pass"
-        head = f"Topology is rewritten ({cfg.get('proxy_layout')} layout): drivers connect to the per-node proxy endpoints."
+        head = (f"Topology is rewritten ({cfg.get('proxy_layout')} layout, contact address routed by "
+                f"{cfg.get('contact_lb', 'round_robin')}): drivers connect to the per-node proxy endpoints.")
         split = [r["driver"] for r in drivers if r["contact_pool_split"]]
-        head += (f"\nContact-port problem (PLAN 4.4) observed for: {split}." if split else
-                 "\nNo client had contact connections on more than one node in this run "
-                 "(with a balanced contact port that is luck or stickiness; see the counts).")
+        head += (f"\nContact-address problem (PLAN 4.4) observed for: {split}." if split else
+                 "\nEvery client's contact connections reached a single node"
+                 + (" (hashed by client address)." if cfg.get("contact_lb") == "source_ip" else
+                    " (with a round-robin contact address that is luck; see the counts)."))
+        spread = count_by([r for r in drivers if len(r["contact_nodes"]) == 1], lambda r: r["contact_nodes"][0])
+        head += f"\nContact nodes over the {len(drivers)} clients: {spread}."
     text = head + "\n" + "\n".join(lines + [f"  FAIL {p}" for p in problems])
     finish(run, "mirrored", dict(status=status, drivers=drivers, problems=problems,
                                  access_log_connections=len(access)), text)
@@ -823,9 +859,18 @@ def cmd_failover(a):
     run, cfg = a.run, load_run(a.run)
     d = os.path.join(run, "failover")
     rounds = read_tsv(os.path.join(d, "rounds.tsv"))
-    rows, problems = [], []
+    rows, problems, announced = [], [], {}
     for r in rounds:
         kill, started, ready, end = (int(r[k]) for k in ("kill_ms", "start_ms", "cql_ready_ms", "end_ms"))
+        # When Cassandra told registered clients (scripts/proxied/cqlevents.py, on a surviving node).
+        victim_ip = r["victim"].rsplit(":", 1)[0]
+        server = [(int(m.group(1)), m.group(3)) for m in
+                  (EVT.search(line) for line in read_text(os.path.join(d, f"events-{r['mode']}-rep{r['rep']}.log")).splitlines())
+                  if m and m.group(2) == "status" and victim_ip + ":" in m.group(3)]
+        down_evt = next((t for t, text in server if text.startswith("DOWN") and t >= kill), None)
+        up_evt = next((t for t, text in server if text.startswith("UP") and t >= started), None)
+        announced[(r["mode"], r["rep"])] = dict(down_ms=down_evt - kill if down_evt else None,
+                                                up_ms=up_evt - ready if up_evt else None)
         # The killed node as the driver names it: its own address, or the proxy endpoint that
         # was the contact point (drivers keep the contact address for the node behind it).
         victim_names = {r["target"], r["victim"]}
@@ -864,7 +909,22 @@ def cmd_failover(a):
                 if ok:
                     last_ok = t
                 stall = max(stall, t - last_ok)
+            # Which signal made the driver mark the node down. The workloads only see the result
+            # (a host-state callback, or a poll), so this is read from the timing against
+            # Cassandra's own DOWN event.
+            if not downs:
+                signal = "never marked down"
+            elif down_evt is None:
+                signal = "unknown (no DOWN event was seen by the harness)"
+            elif downs[0] < down_evt - 500:
+                signal = "its own connections failing (before Cassandra announced DOWN)"
+            elif downs[0] <= down_evt + 1500:
+                signal = "Cassandra's DOWN event"
+            else:
+                signal = "after Cassandra's DOWN event (a timer or a reconnection attempt)"
             row.update(
+                down_signal=signal, server_down_event_ms=down_evt - kill if down_evt else None,
+                server_up_event_ms=up_evt - ready if up_evt else None,
                 detect_ms=downs[0] - kill if downs else None,
                 recover_ms=ups[0] - ready if ups else None,
                 last_answer_ms=idle[0] - kill if idle else None,
@@ -913,21 +973,33 @@ def cmd_failover(a):
                          "the kill. With the port layout a\n    driver that dials every peer on the contact point's port (Node: legacy "
                          "system.peers, PLAN section 2) finds\n    only the contact node, so the kill takes away its only "
                          "host. Use the address layout for it.")
-        lines.append(f"    stopped sending it requests (last failed request after the kill): direct "
+        sig = {mode: sorted({r.get("down_signal", "") for r in rows if r["driver"] == driver and r["mode"] == mode} - {""})
+               for mode in ("direct", "proxied")}
+        comp["down_signal_direct"], comp["down_signal_proxied"] = sig["direct"], sig["proxied"]
+        # What a client notices: where its requests went and whether any failed.
+        lines.append(f"    requests stopped going to the dead node (last failed request after the kill): direct "
                      f"{show(comp['stopped_sending_ms_direct'])}, proxied {show(comp['stopped_sending_ms_proxied'])} "
                      f"({comp['stopped_sending_ms_verdict']})")
-        lines.append(f"    marked the node down after: direct {show(comp['detect_ms_direct'])}, proxied "
-                     f"{show(comp['detect_ms_proxied'])} ({comp['detect_ms_verdict']})")
-        lines.append(f"    marked it up after its CQL port answered: direct {show(comp['recover_ms_direct'])}, proxied "
-                     f"{show(comp['recover_ms_proxied'])} ({comp['recover_ms_verdict']})")
-        lines.append(f"    first request answered by it after its CQL port answered: direct "
-                     f"{show(comp['resume_ms_direct'])}, proxied {show(comp['resume_ms_proxied'])} "
-                     f"({comp['resume_ms_verdict']})")
         lines.append(f"    failed requests: direct {show(comp['errors_direct'], '')}, proxied "
                      f"{show(comp['errors_proxied'], '')}; longest stall: direct "
                      f"{show(comp['longest_stall_ms_direct'])}, proxied {show(comp['longest_stall_ms_proxied'])}; "
                      f"slowest request after the kill: direct {show(comp['max_latency_ms_after_direct'])}, proxied "
                      f"{show(comp['max_latency_ms_after_proxied'])}")
+        # The driver's bookkeeping, which depends on which signal it can use.
+        lines.append(f"    marked the node down after: direct {show(comp['detect_ms_direct'])}, proxied "
+                     f"{show(comp['detect_ms_proxied'])} ({comp['detect_ms_verdict']})")
+        lines.append(f"      signal, direct: {'; '.join(sig['direct']) or 'not observed'}")
+        lines.append(f"      signal, proxied: {'; '.join(sig['proxied']) or 'not observed'}")
+        lines.append(f"    marked it up after its CQL port answered: direct {show(comp['recover_ms_direct'])}, proxied "
+                     f"{show(comp['recover_ms_proxied'])} ({comp['recover_ms_verdict']})")
+        lines.append(f"    first request answered by it after its CQL port answered: direct "
+                     f"{show(comp['resume_ms_direct'])}, proxied {show(comp['resume_ms_proxied'])} "
+                     f"({comp['resume_ms_verdict']})")
+    for (mode, rep_), ev in sorted(announced.items()):
+        lines.append(f"  Cassandra's own events, {mode} round {rep_}: DOWN "
+                     + (f"{ev['down_ms']:,} ms after the kill" if ev["down_ms"] is not None else "not seen") + ", UP "
+                     + (f"{ev['up_ms']:,} ms after the CQL port answered" if ev["up_ms"] is not None else "not seen")
+                     + " (as sent to a client registered on a surviving node)")
     if not rounds:
         problems.append("no round was run")
     reps = cfg.get("failover_reps", "1")
@@ -939,7 +1011,13 @@ def cmd_failover(a):
             f"PLAN 6.1 asks for the same failover time as direct, +/- {tol:.0f}%. With one kill per mode this is a\n"
             "single sample of timings that depend on reconnection timers and on when gossip notices; drivers that\n"
             "hear of the node only through an event or a 60 s reconnect timer show whole-second jumps. Repeat\n"
-            "(FAILOVER_REPS) before reading a difference as the proxy's.")
+            "(FAILOVER_REPS) before reading a difference as the proxy's.\n"
+            "Read first where requests went and whether any failed: that is what a client notices. When a driver\n"
+            "marks the node down is its own bookkeeping and depends on the signal it can use: its connections\n"
+            "failing (at once), or Cassandra's DOWN event (once gossip has convicted the node, seconds later). A\n"
+            "driver that matches a failed connection to a host by the node's real address cannot do so for a\n"
+            "rewritten address and falls back to the event (gocql, PLAN 4.5). The signal below is inferred from\n"
+            "the timing against the event; the workloads only see the host-state change.")
     differs = [c["driver"] for c in comparisons if c["comparable"] and any("differs" in str(c.get(f"{f}_verdict"))
                                                                     for f in ("detect_ms", "recover_ms", "stopped_sending_ms", "resume_ms"))]
     if differs:
@@ -1274,6 +1352,118 @@ def cmd_tls(a):
                             refusals=refusals, broken_envoy=fault_summary, listener_ssl_deltas=deltas), "\n".join(lines))
 
 
+# ---- rotation -------------------------------------------------------------------------------------
+
+def cmd_rotation(a):
+    run, cfg = a.run, load_run(a.run)
+    d = os.path.join(run, "rotation")
+    mode, both = cfg.get("tls_mode"), cfg.get("tls_mode") == "both"
+    contact = cfg["contact_endpoint"]
+    ck = Checks()
+    steps = []
+    for line in read_text(os.path.join(d, "steps.jsonl")).splitlines():
+        try:
+            steps.append(json.loads(line))
+        except ValueError:
+            pass
+    marks = {m["mark"]: int(m["ms"]) for m in read_tsv(os.path.join(d, "marks.tsv"))}
+
+    # 1. What the probes saw, step by step (scripts/proxied/rotprobe.py judged each one).
+    for st in steps:
+        ck.add(f"{st['step']}: {st['what']}", st.get("pass"), st.get("detail", ""))
+    names = [st["step"] for st in steps]
+    wanted = ["baseline", "rotate-client", "untrusted-client", "malformed-yaml", "empty-file", "key-mismatch",
+              "rewrite-in-place", "ca-upstream", "start-without-files", "start-with-empty-files"]
+    if both:
+        wanted += ["rotate-server", "untrusted-server", "ca-downstream"]
+    for w in wanted:
+        ck.add(f"step {w} was run", w in names)
+    live = {st["step"]: st["waited_ms"] for st in steps
+            if st.get("waited_ms") is not None and st.get("pass") and "without a restart" in st["what"]}
+
+    # 2. The steady workloads: connections made before the first swap, in use until the end.
+    t0, t1 = marks.get("first_swap"), marks.get("end_swaps")
+    access = []
+    for line in read_text(os.path.join(d, "access.log")).splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        e["start_ms"] = iso_ms(str(e.get("start", "")))
+        access.append(e)
+    windows = {}
+    for name in ("untrusted_client", "untrusted_server", "upstream_ca_dropped"):
+        if f"{name}_begin" in marks and f"{name}_end" in marks:
+            windows[name] = (marks[f"{name}_begin"], marks[f"{name}_end"])
+    rows = []
+    for driver in cfg["drivers"].split():
+        text = read_text(os.path.join(d, f"steady-{driver}.log"))
+        events = [(int(m.group(1)), m.group(2), m.group(3)) for m in (EVT.search(ln) for ln in text.splitlines()) if m]
+        row = dict(driver=driver)
+        rows.append(row)
+        if not ck.add(f"{driver}: the steady workload connected and the swaps were timed",
+                      bool([e for e in events if e[1] == "ready"]) and t0 and t1, "no 'ready' event, or no marks"):
+            continue
+        errs = [(t, text_) for t, kind, text_ in events if kind == "err" and t0 <= t <= t1]
+        ticks = []
+        for t, kind, text_ in events:
+            m = re.match(r"ok=(\d+) err=(\d+) max_ms=([\d.]+)", text_) if kind == "tick" else None
+            if m and t0 <= t <= t1:
+                ticks.append((t, int(m.group(1)), int(m.group(2)), float(m.group(3))))
+        stalled = [t for t, ok, _, _ in ticks if ok == 0]
+        ck.add(f"{driver}: no request failed from the first swap to the last", not errs,
+               f"{len(errs)} errors; first: {errs[0][1][:160] if errs else ''}")
+        ck.add(f"{driver}: requests were answered in every second of that time", ticks and not stalled,
+               f"{len(ticks)} one-second ticks, {len(stalled)} without an answered request")
+        for name, (b, e) in windows.items():
+            n = sum(ok for t, ok, _, _ in ticks if b <= t <= e)
+            ck.add(f"{driver}: requests kept being answered while new connections were failing ({name.replace('_', ' ')})",
+                   n > 0, f"{n} requests answered in those {(e - b) / 1000:.1f} s")
+        # The driver names the node behind the contact address by that address.
+        used_before = [t for t, kind, text_ in events if kind == "first" and contact in text_ and t <= t0]
+        lost = [(t, kind) for t, kind, text_ in events if kind in ("idle", "down") and contact in text_ and t0 <= t <= t1]
+        ck.add(f"{driver}: its connection through {contact} answered requests before the first swap and never went "
+               "quiet or down afterwards", used_before and not lost,
+               f"{len(used_before)} 'first' events before, {len(lost)} idle/down events after")
+        ip = cfg["driver_ips"].get(driver, "")
+        spanning = [e for e in access if e.get("client") == ip and e.get("local") == contact and e["start_ms"] <= t0
+                    and e["start_ms"] + int(e.get("duration_ms") or 0) >= t1]
+        ck.add(f"{driver}: the access log has connections opened before the first swap and closed after the last",
+               spanning, f"{len(spanning)} connections, "
+               f"{sum(int(e.get('bytes_received') or 0) for e in spanning)} bytes from the client on them")
+        later = [e for e in access if e.get("client") == ip and e["start_ms"] > t0 and e["start_ms"] < t1]
+        row.update(requests_ok=sum(x[1] for x in ticks), errors=len(errs), slowest_ms=max((x[3] for x in ticks), default=None),
+                   connections_spanning_all_swaps=len(spanning),
+                   bytes_on_them=sum(int(e.get("bytes_received") or 0) + int(e.get("bytes_sent") or 0) for e in spanning),
+                   connections_opened_during_swaps=len(later),
+                   reconnect_flags=count_by(later, lambda e: str(e.get("flags"))))
+    if not rows:
+        ck.add("steady workloads were run", False)
+
+    what = {"upstream": "clients -> Envoy plaintext, Envoy -> nodes mutual TLS",
+            "both": "mutual TLS on both hops"}.get(mode, mode)
+    lines = [f"Certificate rotation through file-based SDS, TLS_MODE={mode} ({what}); cql_proxy {cfg.get('cql_filter')}.",
+             f"{len(ck.items) - len([c for c in ck.items if not c['ok']])} of {len(ck.items)} checks hold. "
+             f"Time from the rename until /certs showed the new secret: "
+             + (", ".join(f"{k} {v} ms" for k, v in live.items()) or "not measured") + "."]
+    for r in rows:
+        if "requests_ok" in r:
+            lines.append(f"  {r['driver']:<7} steady load across all swaps: {r['requests_ok']} requests answered, {r['errors']} failed, "
+                         f"slowest {r['slowest_ms']} ms; {r['connections_spanning_all_swaps']} proxy connections lived through "
+                         f"everything ({r['bytes_on_them']} bytes); {r['connections_opened_during_swaps']} opened meanwhile "
+                         f"{r['reconnect_flags'] or ''}")
+    current = None
+    for st in steps:
+        if st["step"] != current:
+            current = st["step"]
+            lines.append(f"  {current}")
+        lines.append(f"    {'ok  ' if st.get('pass') else 'FAIL'} {st['what']}: {str(st.get('detail', ''))[:260]}")
+    problems = [ln for ln in ck.lines(only_problems=True) if "step " in ln or ": " in ln]
+    lines += ["  problems:"] + problems if problems else lines.append("  every check holds") or []
+    finish(run, "rotation", dict(status=ck.status(), tls_mode=mode, serials=cfg.get("rotation_serials"), marks=marks,
+                                 live_after_ms=live, steps=steps, drivers=rows, checks=ck.items), "\n".join(lines))
+
+
 # ---- init, skip, summary --------------------------------------------------------------------------
 
 def cmd_init(a):
@@ -1314,7 +1504,8 @@ def cmd_summary(a):
     failed = [r["scenario"] for r in results if r["status"] not in NOT_FAILURES]
     overall = "fail" if failed else "pass"
     proxy = cfg["proxy_kind"] + (f" (cql_proxy {cfg.get('cql_filter')}, topology {cfg.get('topology_mode')}, "
-                                 f"tls {cfg.get('tls_mode', 'off')})"
+                                 f"tls {cfg.get('tls_mode', 'off')}"
+                                 + (", secrets from SDS" if cfg.get("tls_secrets") == "sds" else "") + ")"
                                  if cfg["proxy_kind"] == "envoy" else " stand-in: harness check, not a proxy result")
     text = (f"proxied run {os.path.basename(os.path.abspath(a.run))}: {overall.upper()}\n"
             f"  proxy: {proxy}; {cfg.get('proxy_version', '')}\n" + "\n".join(lines) +
@@ -1333,6 +1524,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("passthrough", cmd_passthrough), ("audit", cmd_audit), ("stats", cmd_stats),
                      ("mirrored", cmd_mirrored), ("failover", cmd_failover), ("tls", cmd_tls),
+                     ("rotation", cmd_rotation),
                      ("summary", cmd_summary)):
         p = sub.add_parser(name)
         p.add_argument("--run", required=True)

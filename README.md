@@ -12,14 +12,14 @@ The Envoy extension itself will live in a fork of `envoyproxy/envoy`
 | Path | What |
 |---|---|
 | `testbed/` | docker-compose 3-node Cassandra 5.0 cluster: PasswordAuthenticator, CassandraAuthorizer, audit logging, test roles |
-| `testbed/docker-compose.tls.yml`, `testbed/tls/gen-certs.sh` | The TLS variant of the test bed and its test PKI (see [Transparent mTLS](#transparent-mtls)) |
+| `testbed/docker-compose.tls.yml`, `testbed/tls/gen-certs.sh`, `testbed/tls/publish-sds-secret.sh` | The TLS variant of the test bed, its test PKI, and the writer of Envoy SDS secret files (see [Transparent mTLS](#transparent-mtls)) |
 | `workloads/{gocql,python,java,node}/` | Driver workloads covering every request shape the proxy must handle (`full`, `handshake`, `badcreds`), plus `failover`, a steady read loop that reports host up/down |
 | `tools/cqldump.py` | Decodes a connection's byte streams (v3/v4 framing, v5 segments with CRC checks) into a golden summary |
 | `tools/pcap2fixtures.py` | Splits a pcap into per-connection request/response byte fixtures |
 | `scripts/capture.sh`, `capture-all.sh` | Capture driver traffic into `fixtures/` |
 | `scripts/bench.sh` | cassandra-stress baseline; the same workload is later pointed at Envoy |
-| `scripts/proxied.sh` | Proxied test harness: starts the proxy (the Envoy binary, or a socat stand-in) in front of the test bed and runs `passthrough`, `audit`, `stats`, `mirrored`, `bench`, `failover` and `tls`, each compared with a direct connection |
-| `scripts/proxied/` | Its parts: `envoy.yaml.tmpl` + `gen-envoy-config.py` (the Envoy config), `cqlprobe.py` (a scripted CQL conversation with known frame counts), `report.py` (evaluates a run) |
+| `scripts/proxied.sh` | Proxied test harness: starts the proxy (the Envoy binary, or a socat stand-in) in front of the test bed and runs `passthrough`, `audit`, `stats`, `mirrored`, `bench`, `failover`, `tls` and `rotation`, each compared with a direct connection |
+| `scripts/proxied/` | Its parts: `envoy.yaml.tmpl` + `gen-envoy-config.py` (the Envoy config), `cqlprobe.py` (a scripted CQL conversation with known frame counts), `cqlevents.py` (when Cassandra announces a node down or up), `rotprobe.py` (the probes of `rotation`), `report.py` (evaluates a run) |
 | `fixtures/` | Captured fixtures: `connNN.{request,response}.bin`, `connNN.txt`, `manifest.json`, `capture.pcap` |
 | `bench/results/` | Benchmark summaries |
 | `bench/runs/` | Output of `scripts/proxied.sh`, one directory per run (not in git) |
@@ -49,6 +49,9 @@ scripts/bench.sh direct
 scripts/proxied.sh passthrough audit stats      # functional suite, audit roles, counters
 scripts/proxied.sh bench                        # direct vs proxied against the PLAN 6.1 budget
 scripts/proxied.sh failover mirrored            # node kill; which proxy addresses each driver used
+# failover reads first where requests went and how many failed; "marked down" comes with
+# the signal the driver acted on (its own connections, or Cassandra's DOWN event, which a
+# listener on a surviving node times: scripts/proxied/cqlevents.py)
 PROXY_LAYOUT=port scripts/proxied.sh mirrored   # one address, a port per node (Python and Java only)
 CQL_FILTER=off scripts/proxied.sh bench         # same Envoy without cql_proxy: the cost of the hop alone
 # Where that binary cannot run (the arm64 laptop): the same harness over plain
@@ -65,6 +68,69 @@ docker compose -f testbed/docker-compose.yml down
 
 Test roles (`app_rw` / `app_rw_pw`, `app_ro` / `app_ro_pw`, `cassandra` /
 `cassandra`) are test-only. Their credentials appear in captured fixtures.
+
+## The contact address
+
+Clients configure one contact address; each node also has an address of its
+own (PLAN.md §4.4). Every driver takes the contact address for the address of
+whichever node its control connection reached: it never dials that node's own
+advertised address and opens that node's pool at the contact address instead.
+So all connections of one client to the contact address have to reach the
+same node.
+
+`CONTACT_LB=source_ip` (the default of `scripts/proxied.sh`;
+`gen-envoy-config.py --contact-lb source_ip`) does that in Envoy:
+- `hash_policy: [{ source_ip: {} }]` on the contact listener's `tcp_proxy`;
+- `lb_policy: MAGLEV` on the contact cluster (`RING_HASH` also honours the
+  hash; round robin, least request and random ignore it);
+- a TCP health check on that cluster (2 s, two failures) and
+  `healthy_panic_threshold: 0`. A consistent hash keeps sending a client to
+  its node whether or not the node is alive; only a host Envoy knows to be
+  unhealthy leaves the table.
+
+`CONTACT_LB=round_robin` is the previous behaviour and shows the problem.
+
+Observed with stock Envoy 1.40.2 (`CQL_FILTER=off`; the API fields are the same
+at the project's Envoy commit):
+- Four drivers, four connections each to the contact address: every driver's
+  connections on one node (gocql .12, Python .13, Java .11, Node .13). With
+  `round_robin` every driver's were split over two nodes.
+- 16 client addresses, four connections each: none split; 7, 5 and 4 clients
+  per node.
+- A client's contact node killed: its new contact connections failed for 5.6 s
+  (until the health check took the node out), then went to another node.
+  14.7 s after the node was started again they went back to the original one.
+  Connections made in between stay where they are.
+
+The `mirrored` scenario judges accordingly. With rewriting on it passes when
+all logins went through the proxy, each client's contact connections reached
+one node, the only per-node address the driver did not connect to is that
+node's, and the host list (printed by all four workloads) is the contact
+address plus the other nodes' addresses. It fails when one client's contact
+connections reached several nodes, when anything went around the proxy, or
+when another node's address is missing.
+
+Limits:
+- **Clients behind one address share a contact node.** A NAT gateway, or many
+  pods behind one egress address, all land on the same node: it carries their
+  control connections and their share of requests for that node. The other
+  nodes are still reached at their own addresses, so only the contact node's
+  load is uneven.
+- **The contact node carries more than a plain node address would**: the
+  control connection (events, topology and schema queries) and that client's
+  pool for the node.
+- **When the contact node dies the hash moves the client** to another node,
+  and moves it back when the node returns, while connections made in between
+  stay. In both transitions the client's contact connections are on two nodes
+  for a while, the situation the hashing exists to avoid, and the node behind
+  the contact address changes identity under the driver. What each driver
+  makes of that has not been tested (it needs the filter); until the health
+  check fires, new contact connections fail.
+- The hash is per Envoy. Several Envoy replicas pick the same node for a
+  client only if they have the same host list and health view (MAGLEV builds
+  the same table from the same hosts).
+- The health check is a TCP connect (and TLS handshake, when the cluster has
+  TLS) to every node every 2 s from each Envoy.
 
 ## Transparent mTLS
 
@@ -208,6 +274,14 @@ Things to know when reading its results:
   `both` it opens pools to them directly (its certificate is good there too).
   In `upstream` it tries them in plaintext, Cassandra refuses, and everything
   goes through the contact address.
+- `TLS_MODE=upstream` without topology rewriting leaves a driver with one
+  reachable host, the contact address. The Python workload then fails some
+  runs with `INCOMPATIBLE_SCHEMA` or `ReadFailure` right after its DDL (it
+  finishes in 2 s instead of 9): the Python driver's wait for schema agreement
+  appears to skip hosts it holds to be down, which here is every other node.
+  The other three drivers pass. `failover` in this combination is not a
+  comparison either: the killed node is the only host the drivers can reach.
+  Neither applies once the drivers reach every node through the proxy.
 - When Envoy's connection to a node fails, the client's connection is closed
   before any reply. gocql and Java report that at once (`EOF`, `connection
   reset`, `AllNodesFailedException`). The Python and Node drivers report a
@@ -215,6 +289,103 @@ Things to know when reading its results:
   did so in every wrong-certificate case). The reason is in Envoy's access log
   (`flags: UF,URX` and `upstream_failure`), except for a certificate Cassandra
   refused under TLS 1.3 (see above), where it is only in Cassandra's log.
+
+### Certificates from file-based SDS, and rotating them
+
+`TLS_SECRETS=sds` makes the generated Envoy config take every certificate and
+CA bundle from file-based SDS instead of files read once at startup, so a
+renewal swaps the certificate without restarting Envoy. No SDS server: Envoy
+watches one file per secret. `TLS_SECRETS=static`, the default, is unchanged.
+
+```sh
+TLS_MODE=upstream TLS_SECRETS=sds scripts/proxied.sh tls rotation
+TLS_MODE=both     TLS_SECRETS=sds scripts/proxied.sh tls rotation
+# a second generation of a certificate, and publishing it (what a deploy hook does)
+testbed/tls/gen-certs.sh --issue envoy-client /tmp/new/client
+testbed/tls/publish-sds-secret.sh <sds dir> envoy_client cert /tmp/new/client.crt /tmp/new/client.key
+testbed/tls/publish-sds-secret.sh <sds dir> upstream_ca ca old-ca.pem new-ca.pem      # a CA bundle
+```
+
+**Wiring** (`envoy/examples/envoy-sds-upstream.yaml`, `envoy-sds-both.yaml`;
+`gen-envoy-config.py --tls-secrets sds`).
+
+| Secret (file `<name>.yaml` in the SDS directory) | Used by |
+|---|---|
+| `envoy_client` | `tls_certificate_sds_secret_configs` of every upstream transport socket: one secret for all nodes and clusters |
+| `upstream_ca` | `validation_context_sds_secret_config` of the same sockets |
+| `envoy_server` (`both`) | the listeners' `tls_certificate_sds_secret_configs` |
+| `downstream_ca` (`both`) | the listeners' `validation_context_sds_secret_config` |
+
+- Each `sds_config` is `path_config_source: { path: /sds/<name>.yaml }`, and
+  each file holds one `Secret` resource with that name and the PEM inline.
+- The per-node SAN check is kept with `combined_validation_context`: the CA
+  comes from SDS, `default_validation_context` keeps
+  `match_typed_subject_alt_names` (the node's IP SAN upstream, the trust
+  domain's URI prefix downstream). The cluster's default socket still accepts
+  no certificate. Both were run: a node with another node's certificate is
+  still refused (`tls` scenario with `TLS_SECRETS=sds`).
+- **`node` must have an id and a cluster.** Without them Envoy rejects the
+  config: `node 'id' and 'cluster' are required`.
+- **The secret files must exist when Envoy starts**, or it exits (`paths must
+  refer to an existing path in the system`). An empty file is enough: Envoy
+  then starts and reports LIVE, resets connections on sockets that have no
+  secret yet (`..._context_secrets_not_ready`), and serves as soon as the
+  files are filled, without a restart.
+- Mount the SDS **directory** into Envoy's container. A single bind-mounted
+  file is pinned to its inode and never shows a rename.
+
+**Rotating.** Write the new secret file under another name in the same
+directory and rename it over the old one (`publish-sds-secret.sh`; the same
+steps as the certbot hook of the website deployment). Observed with Envoy
+1.40.2:
+
+| What is done to the secret file | What Envoy does |
+|---|---|
+| renamed into place | loads it; `/certs` shows the new serial a few milliseconds later (2 to 24 ms measured); `sds.<name>.update_success` and each socket factory's `ssl_context_update_by_sds` rise |
+| rewritten in place (`cat new > file`) | nothing: the change is not noticed until the next rename |
+| a directory swapped through a symbolic link (Kubernetes style) | nothing, unless `path_config_source` also has `watched_directory` for the directory that holds the link; with it, loaded |
+| not YAML, or empty | `sds.<name>.update_failure` +1; the previous secret stays in use |
+| key does not match the certificate, or the secret has another name | `sds.<name>.update_rejected` +1; the previous secret stays in use |
+| deleted | nothing; the loaded secret stays in use |
+| a certificate the peer does not trust | loaded like any other: Envoy cannot know. New connections fail, established ones carry on; the next good file repairs it |
+
+A secret that names PEM files (`filename:`) instead of inlining them is also
+reloaded by 1.40.2 when those files are renamed, but certificate and key are
+two renames: `sds.<name>.key_rotation_failed` rose twice in between before the
+pair matched. Inline PEM is one atomic file.
+
+**The `rotation` scenario** (`TLS_SECRETS=sds scripts/proxied.sh rotation`),
+under a steady read loop from every driver through the contact address:
+- Envoy's client certificate is replaced by a second generation (same subject
+  and SANs, new key and serial). A new upstream connection presents the new
+  serial: seen by a test TLS server (`openssl s_server`) behind an extra
+  listener that uses the same transport sockets, and Cassandra accepts a new
+  connection made with it.
+- In `both`, the server certificate likewise: a fresh client handshake sees
+  the new serial.
+- Client certificate from a CA the nodes do not trust; server certificate from
+  a CA the clients do not trust; the files of the table above; an upstream CA
+  bundle with a second CA added, then without the nodes' CA; in `both`, a
+  client of a second CA before, while and after that CA is in the downstream
+  bundle.
+- Connections made before the first swap stay up throughout: no failed
+  request in any driver, answers in every second, the driver's connection
+  through the contact address never idle or down, and the access log shows
+  those connections opened before the first swap and closed after the last.
+- An Envoy started with no secret files, and with empty ones.
+
+The contact cluster's health check (`CONTACT_LB=source_ip`) uses the same
+secrets. With an upstream CA bundle that does not cover the nodes, every node
+turns unhealthy within two checks, and after the good bundle is back the
+contact address serves again only once the next check has passed (1.3 to 1.8 s
+measured, with a 2 s interval), not at once. The same delay follows a start
+with empty secret files. Established connections are not closed by a failing
+health check.
+
+Rotation never touches an established connection, in either direction: a TLS
+session keeps the certificate it was made with. A certificate that must stop
+being used (revoked, compromised) needs the connections closed as well; that
+is not part of this.
 
 ### Cassandra's certificate authenticators behind the proxy
 

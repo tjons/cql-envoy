@@ -19,6 +19,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -150,6 +151,29 @@ func (r *runner) expectErr(name string, f func() error) {
 	log.Printf("ok    %-28s (expected error: %v)", name, err)
 }
 
+// logHosts prints the hosts the driver believes it has, in the line the other
+// workloads print ("ok    connect (protocol ..., N hosts: [...])"), and per
+// host what it would dial (the connect address), what the node reported
+// (rpc_address) and its host id. Behind the proxy the connect addresses must
+// be the proxy's, with the contact address standing for one node.
+func logHosts(s *gocql.Session) {
+	hosts := s.GetHosts()
+	eps := make([]string, 0, len(hosts))
+	for _, h := range hosts {
+		eps = append(eps, h.ConnectAddressAndPort())
+	}
+	sort.Strings(eps)
+	version := "negotiated"
+	if *proto != 0 {
+		version = fmt.Sprintf("v%d", *proto)
+	}
+	log.Printf("ok    connect (protocol %s, %d hosts: [%s])", version, len(eps), strings.Join(eps, ", "))
+	sort.Slice(hosts, func(i, j int) bool { return hosts[i].ConnectAddressAndPort() < hosts[j].ConnectAddressAndPort() })
+	for _, h := range hosts {
+		log.Printf("      host connectAddress=%s rpc_address=%s host_id=%s", h.ConnectAddressAndPort(), h.RPCAddress(), h.HostID())
+	}
+}
+
 func main() {
 	flag.Parse()
 	log.SetFlags(0)
@@ -167,6 +191,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("FAIL  connect: %v", err)
 		}
+		logHosts(s)
 		s.Close()
 		log.Print("ok    handshake")
 		return
@@ -183,6 +208,7 @@ func main() {
 		log.Fatalf("FAIL  connect: %v", err)
 	}
 	defer s.Close()
+	logHosts(s)
 	r := &runner{s: s}
 
 	r.schema()
