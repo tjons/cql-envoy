@@ -236,6 +236,19 @@ supersedes the port-per-node wording earlier in this section and in §4.5.
   build, so the measured +0.6 to +1.1 ms at p50 says nothing about the §6.1
   budget. To be repeated with an optimised build.
 
+**Decisions after the first end-to-end run (2026-12-18).**
+- **All environments.** The proxy must work on Kubernetes and on plain VMs
+  alike. Nothing in the filter may assume a platform: per-node addresses,
+  certificates and the node map come only through standard Envoy configuration
+  and discovery (static config, file-based or gRPC xDS and SDS).
+- **Node map from service discovery is wanted now**, from the cluster's
+  endpoints and their metadata as Envoy knows them, with `static_nodes` kept.
+- **gocql's 20 s mark-down is not acceptable.** Goal: gocql marks a dead node
+  down about as fast through the proxy as direct. Two levers are being worked
+  on: a per-connection rewrite of the `peer` column for gocql, so its own
+  connect-failure detection matches; and the proxy sending a DOWN event to
+  registered connections when it sees a node become unreachable.
+
 **Collapsed mode (optional): for clients without `peers_v2` or that can only reach
 one port**
 - Envoy presents a single node (VIP:9042, full token ring, empty peers). It
