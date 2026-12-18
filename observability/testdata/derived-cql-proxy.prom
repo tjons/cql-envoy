@@ -1,0 +1,1188 @@
+# DERIVED, not observed: see observability/tools/make_sample.py.
+# Source: ALL_CQL_PROXY_STATS in envoy/contrib/cql_proxy/filters/network/source/cql_filter.h
+# Rule: cql.<stat_prefix>.<name> -> envoy_cql_<name>{cql_stat_prefix="<stat_prefix>"}
+# TYPE envoy_cql_auth_failure counter
+envoy_cql_auth_failure{cql_stat_prefix="contact"} 0
+envoy_cql_auth_failure{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_auth_success counter
+envoy_cql_auth_success{cql_stat_prefix="contact"} 0
+envoy_cql_auth_success{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_compression_lz4 counter
+envoy_cql_compression_lz4{cql_stat_prefix="contact"} 0
+envoy_cql_compression_lz4{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_compression_none counter
+envoy_cql_compression_none{cql_stat_prefix="contact"} 0
+envoy_cql_compression_none{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_compression_snappy counter
+envoy_cql_compression_snappy{cql_stat_prefix="contact"} 0
+envoy_cql_compression_snappy{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_cx_total counter
+envoy_cql_cx_total{cql_stat_prefix="contact"} 0
+envoy_cql_cx_total{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_cx_unknown_local_address counter
+envoy_cql_cx_unknown_local_address{cql_stat_prefix="contact"} 0
+envoy_cql_cx_unknown_local_address{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_decoder_error counter
+envoy_cql_decoder_error{cql_stat_prefix="contact"} 0
+envoy_cql_decoder_error{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_decoder_error_request counter
+envoy_cql_decoder_error_request{cql_stat_prefix="contact"} 0
+envoy_cql_decoder_error_request{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_decoder_error_response counter
+envoy_cql_decoder_error_response{cql_stat_prefix="contact"} 0
+envoy_cql_decoder_error_response{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_bad_credentials counter
+envoy_cql_error_bad_credentials{cql_stat_prefix="contact"} 0
+envoy_cql_error_bad_credentials{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_already_exists counter
+envoy_cql_error_code_already_exists{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_already_exists{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_cas_write_unknown counter
+envoy_cql_error_code_cas_write_unknown{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_cas_write_unknown{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_cdc_write_failure counter
+envoy_cql_error_code_cdc_write_failure{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_cdc_write_failure{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_config_error counter
+envoy_cql_error_code_config_error{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_config_error{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_function_failure counter
+envoy_cql_error_code_function_failure{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_function_failure{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_invalid counter
+envoy_cql_error_code_invalid{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_invalid{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_is_bootstrapping counter
+envoy_cql_error_code_is_bootstrapping{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_is_bootstrapping{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_overloaded counter
+envoy_cql_error_code_overloaded{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_overloaded{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_read_failure counter
+envoy_cql_error_code_read_failure{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_read_failure{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_read_timeout counter
+envoy_cql_error_code_read_timeout{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_read_timeout{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_truncate_error counter
+envoy_cql_error_code_truncate_error{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_truncate_error{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_unavailable counter
+envoy_cql_error_code_unavailable{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_unavailable{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_write_failure counter
+envoy_cql_error_code_write_failure{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_write_failure{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_code_write_timeout counter
+envoy_cql_error_code_write_timeout{cql_stat_prefix="contact"} 0
+envoy_cql_error_code_write_timeout{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_failure counter
+envoy_cql_error_failure{cql_stat_prefix="contact"} 0
+envoy_cql_error_failure{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_invalid counter
+envoy_cql_error_invalid{cql_stat_prefix="contact"} 0
+envoy_cql_error_invalid{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_other counter
+envoy_cql_error_other{cql_stat_prefix="contact"} 0
+envoy_cql_error_other{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_protocol counter
+envoy_cql_error_protocol{cql_stat_prefix="contact"} 0
+envoy_cql_error_protocol{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_server counter
+envoy_cql_error_server{cql_stat_prefix="contact"} 0
+envoy_cql_error_server{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_syntax counter
+envoy_cql_error_syntax{cql_stat_prefix="contact"} 0
+envoy_cql_error_syntax{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_timeout counter
+envoy_cql_error_timeout{cql_stat_prefix="contact"} 0
+envoy_cql_error_timeout{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_unauthorized counter
+envoy_cql_error_unauthorized{cql_stat_prefix="contact"} 0
+envoy_cql_error_unauthorized{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_unavailable counter
+envoy_cql_error_unavailable{cql_stat_prefix="contact"} 0
+envoy_cql_error_unavailable{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_error_unprepared counter
+envoy_cql_error_unprepared{cql_stat_prefix="contact"} 0
+envoy_cql_error_unprepared{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_local_reply_total counter
+envoy_cql_local_reply_total{cql_stat_prefix="contact"} 0
+envoy_cql_local_reply_total{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_protocol_unsupported counter
+envoy_cql_protocol_unsupported{cql_stat_prefix="contact"} 0
+envoy_cql_protocol_unsupported{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_protocol_v3 counter
+envoy_cql_protocol_v3{cql_stat_prefix="contact"} 0
+envoy_cql_protocol_v3{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_protocol_v4 counter
+envoy_cql_protocol_v4{cql_stat_prefix="contact"} 0
+envoy_cql_protocol_v4{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_protocol_v5 counter
+envoy_cql_protocol_v5{cql_stat_prefix="contact"} 0
+envoy_cql_protocol_v5{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_auth_response counter
+envoy_cql_request_auth_response{cql_stat_prefix="contact"} 0
+envoy_cql_request_auth_response{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_batch counter
+envoy_cql_request_batch{cql_stat_prefix="contact"} 0
+envoy_cql_request_batch{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_bytes counter
+envoy_cql_request_bytes{cql_stat_prefix="contact"} 0
+envoy_cql_request_bytes{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_execute counter
+envoy_cql_request_execute{cql_stat_prefix="contact"} 0
+envoy_cql_request_execute{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_options counter
+envoy_cql_request_options{cql_stat_prefix="contact"} 0
+envoy_cql_request_options{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_other counter
+envoy_cql_request_other{cql_stat_prefix="contact"} 0
+envoy_cql_request_other{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_prepare counter
+envoy_cql_request_prepare{cql_stat_prefix="contact"} 0
+envoy_cql_request_prepare{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_query counter
+envoy_cql_request_query{cql_stat_prefix="contact"} 0
+envoy_cql_request_query{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_register counter
+envoy_cql_request_register{cql_stat_prefix="contact"} 0
+envoy_cql_request_register{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_segments counter
+envoy_cql_request_segments{cql_stat_prefix="contact"} 0
+envoy_cql_request_segments{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_startup counter
+envoy_cql_request_startup{cql_stat_prefix="contact"} 0
+envoy_cql_request_startup{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_superseded counter
+envoy_cql_request_superseded{cql_stat_prefix="contact"} 0
+envoy_cql_request_superseded{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_total counter
+envoy_cql_request_total{cql_stat_prefix="contact"} 0
+envoy_cql_request_total{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_unanswered counter
+envoy_cql_request_unanswered{cql_stat_prefix="contact"} 0
+envoy_cql_request_unanswered{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_untracked counter
+envoy_cql_request_untracked{cql_stat_prefix="contact"} 0
+envoy_cql_request_untracked{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_auth_challenge counter
+envoy_cql_response_auth_challenge{cql_stat_prefix="contact"} 0
+envoy_cql_response_auth_challenge{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_auth_success counter
+envoy_cql_response_auth_success{cql_stat_prefix="contact"} 0
+envoy_cql_response_auth_success{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_authenticate counter
+envoy_cql_response_authenticate{cql_stat_prefix="contact"} 0
+envoy_cql_response_authenticate{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_buffers_owned counter
+envoy_cql_response_buffers_owned{cql_stat_prefix="contact"} 0
+envoy_cql_response_buffers_owned{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_bytes counter
+envoy_cql_response_bytes{cql_stat_prefix="contact"} 0
+envoy_cql_response_bytes{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_error counter
+envoy_cql_response_error{cql_stat_prefix="contact"} 0
+envoy_cql_response_error{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_event counter
+envoy_cql_response_event{cql_stat_prefix="contact"} 0
+envoy_cql_response_event{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_other counter
+envoy_cql_response_other{cql_stat_prefix="contact"} 0
+envoy_cql_response_other{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_ready counter
+envoy_cql_response_ready{cql_stat_prefix="contact"} 0
+envoy_cql_response_ready{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_result counter
+envoy_cql_response_result{cql_stat_prefix="contact"} 0
+envoy_cql_response_result{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_segments counter
+envoy_cql_response_segments{cql_stat_prefix="contact"} 0
+envoy_cql_response_segments{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_supported counter
+envoy_cql_response_supported{cql_stat_prefix="contact"} 0
+envoy_cql_response_supported{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_total counter
+envoy_cql_response_total{cql_stat_prefix="contact"} 0
+envoy_cql_response_total{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_unmatched counter
+envoy_cql_response_unmatched{cql_stat_prefix="contact"} 0
+envoy_cql_response_unmatched{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_result_prepared counter
+envoy_cql_result_prepared{cql_stat_prefix="contact"} 0
+envoy_cql_result_prepared{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_result_rows counter
+envoy_cql_result_rows{cql_stat_prefix="contact"} 0
+envoy_cql_result_rows{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_result_schema_change counter
+envoy_cql_result_schema_change{cql_stat_prefix="contact"} 0
+envoy_cql_result_schema_change{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_result_set_keyspace counter
+envoy_cql_result_set_keyspace{cql_stat_prefix="contact"} 0
+envoy_cql_result_set_keyspace{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_result_void counter
+envoy_cql_result_void{cql_stat_prefix="contact"} 0
+envoy_cql_result_void{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_events_dropped counter
+envoy_cql_topology_events_dropped{cql_stat_prefix="contact"} 0
+envoy_cql_topology_events_dropped{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_events_rewritten counter
+envoy_cql_topology_events_rewritten{cql_stat_prefix="contact"} 0
+envoy_cql_topology_events_rewritten{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_events_suppressed counter
+envoy_cql_topology_events_suppressed{cql_stat_prefix="contact"} 0
+envoy_cql_topology_events_suppressed{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_events_synthesized counter
+envoy_cql_topology_events_synthesized{cql_stat_prefix="contact"} 0
+envoy_cql_topology_events_synthesized{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_events_synthesized_redundant counter
+envoy_cql_topology_events_synthesized_redundant{cql_stat_prefix="contact"} 0
+envoy_cql_topology_events_synthesized_redundant{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_events_unaddressable counter
+envoy_cql_topology_events_unaddressable{cql_stat_prefix="contact"} 0
+envoy_cql_topology_events_unaddressable{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_legacy_peers_only counter
+envoy_cql_topology_legacy_peers_only{cql_stat_prefix="contact"} 0
+envoy_cql_topology_legacy_peers_only{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_legacy_peers_unreachable counter
+envoy_cql_topology_legacy_peers_unreachable{cql_stat_prefix="contact"} 0
+envoy_cql_topology_legacy_peers_unreachable{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_local_unmapped counter
+envoy_cql_topology_local_unmapped{cql_stat_prefix="contact"} 0
+envoy_cql_topology_local_unmapped{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_port_not_conveyed counter
+envoy_cql_topology_port_not_conveyed{cql_stat_prefix="contact"} 0
+envoy_cql_topology_port_not_conveyed{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_request_overflow counter
+envoy_cql_topology_request_overflow{cql_stat_prefix="contact"} 0
+envoy_cql_topology_request_overflow{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_results_rewritten counter
+envoy_cql_topology_results_rewritten{cql_stat_prefix="contact"} 0
+envoy_cql_topology_results_rewritten{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_rewrite_failed counter
+envoy_cql_topology_rewrite_failed{cql_stat_prefix="contact"} 0
+envoy_cql_topology_rewrite_failed{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_rows_dropped_hidden counter
+envoy_cql_topology_rows_dropped_hidden{cql_stat_prefix="contact"} 0
+envoy_cql_topology_rows_dropped_hidden{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_rows_dropped_unknown counter
+envoy_cql_topology_rows_dropped_unknown{cql_stat_prefix="contact"} 0
+envoy_cql_topology_rows_dropped_unknown{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_topology_unfiltered counter
+envoy_cql_topology_unfiltered{cql_stat_prefix="contact"} 0
+envoy_cql_topology_unfiltered{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_cx_active gauge
+envoy_cql_cx_active{cql_stat_prefix="contact"} 0
+envoy_cql_cx_active{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_cx_active_v3 gauge
+envoy_cql_cx_active_v3{cql_stat_prefix="contact"} 0
+envoy_cql_cx_active_v3{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_cx_active_v4 gauge
+envoy_cql_cx_active_v4{cql_stat_prefix="contact"} 0
+envoy_cql_cx_active_v4{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_cx_active_v5 gauge
+envoy_cql_cx_active_v5{cql_stat_prefix="contact"} 0
+envoy_cql_cx_active_v5{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_active gauge
+envoy_cql_request_active{cql_stat_prefix="contact"} 0
+envoy_cql_request_active{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_frames_per_segment histogram
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_frames_per_segment_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_frames_per_segment_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_frames_per_segment_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_frames_per_segment_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_frames_per_segment_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_auth_response_time histogram
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_auth_response_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_auth_response_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_auth_response_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_auth_response_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_auth_response_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_auth_response_upstream_time histogram
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_auth_response_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_auth_response_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_auth_response_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_auth_response_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_auth_response_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_batch_time histogram
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_batch_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_batch_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_batch_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_batch_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_batch_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_batch_upstream_time histogram
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_batch_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_batch_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_batch_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_batch_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_batch_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_execute_time histogram
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_execute_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_execute_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_execute_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_execute_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_execute_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_execute_upstream_time histogram
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_execute_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_execute_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_execute_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_execute_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_execute_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_options_time histogram
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_options_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_options_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_options_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_options_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_options_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_options_upstream_time histogram
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_options_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_options_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_options_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_options_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_options_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_prepare_time histogram
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_prepare_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_prepare_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_prepare_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_prepare_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_prepare_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_prepare_upstream_time histogram
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_prepare_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_prepare_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_prepare_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_prepare_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_prepare_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_query_time histogram
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_query_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_query_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_query_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_query_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_query_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_query_upstream_time histogram
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_query_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_query_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_query_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_query_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_query_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_register_time histogram
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_register_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_register_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_register_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_register_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_register_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_register_upstream_time histogram
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_register_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_register_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_register_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_register_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_register_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_startup_time histogram
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_startup_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_startup_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_startup_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_startup_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_startup_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_startup_upstream_time histogram
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_startup_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_startup_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_startup_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_startup_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_startup_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_time histogram
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_request_upstream_time histogram
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_request_upstream_time_sum{cql_stat_prefix="contact"} 0
+envoy_cql_request_upstream_time_count{cql_stat_prefix="contact"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_request_upstream_time_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_request_upstream_time_sum{cql_stat_prefix="node1"} 0
+envoy_cql_request_upstream_time_count{cql_stat_prefix="node1"} 0
+# TYPE envoy_cql_response_frames_per_segment histogram
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="0.5"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="1"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="5"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="10"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="25"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="50"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="100"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="250"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="500"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="1000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="2500"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="5000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="10000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="30000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="60000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="300000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="600000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="1800000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="3600000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="contact",le="+Inf"} 0
+envoy_cql_response_frames_per_segment_sum{cql_stat_prefix="contact"} 0
+envoy_cql_response_frames_per_segment_count{cql_stat_prefix="contact"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="0.5"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="1"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="5"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="10"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="25"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="50"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="100"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="250"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="500"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="1000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="2500"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="5000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="10000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="30000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="60000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="300000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="600000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="1800000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="3600000"} 0
+envoy_cql_response_frames_per_segment_bucket{cql_stat_prefix="node1",le="+Inf"} 0
+envoy_cql_response_frames_per_segment_sum{cql_stat_prefix="node1"} 0
+envoy_cql_response_frames_per_segment_count{cql_stat_prefix="node1"} 0

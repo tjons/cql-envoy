@@ -1,0 +1,88 @@
+# Access log configuration that the Loki pipeline in alloy/cql-proxy-logs.alloy expects.
+# The key names are the contract between this file and the pipeline; the %CQL_...% commands are
+# documented in envoy/docs/root/configuration/listeners/network_filters/cql_proxy_filter.rst.
+#
+# 1. Under every cql_proxy filter: one JSON line per CQL request (and per EVENT).
+#    `listener` is a constant you write per listener; use the filter's stat_prefix so that logs
+#    and metrics (cql_stat_prefix) can be joined by eye.
+access_log:
+- name: envoy.access_loggers.file
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+    path: /var/log/envoy/cql-requests.log
+    log_format:
+      json_format:
+        log: cql_request
+        listener: contact
+        start: "%CQL_START_TIME%"
+        opcode: "%CQL_OPCODE%"
+        stream: "%CQL_STREAM%"
+        version: "%CQL_PROTOCOL_VERSION%"
+        role: "%CQL_ROLE%"
+        keyspace: "%CQL_KEYSPACE%"
+        consistency: "%CQL_CONSISTENCY%"
+        outcome: "%CQL_OUTCOME%"
+        response: "%CQL_RESPONSE_OPCODE%"
+        result: "%CQL_RESULT_KIND%"
+        error_code: "%CQL_ERROR_CODE%"
+        error: "%CQL_ERROR_NAME%"
+        request_bytes: "%CQL_REQUEST_BYTES%"
+        response_bytes: "%CQL_RESPONSE_BYTES%"
+        duration_us: "%CQL_DURATION%"
+        upstream_us: "%CQL_UPSTREAM_DURATION%"
+        prepared_id: "%CQL_PREPARED_ID%"
+        topology_rewritten: "%CQL_TOPOLOGY_REWRITTEN%"
+        driver: "%CQL_DRIVER_NAME%"
+        driver_version: "%CQL_DRIVER_VERSION%"
+        compression: "%CQL_COMPRESSION%"
+        node: "%CQL_NODE%"
+        client: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+        client_port: "%DOWNSTREAM_REMOTE_PORT%"
+        client_san: "%DOWNSTREAM_PEER_URI_SAN%"
+        upstream: "%UPSTREAM_HOST%"
+# Which requests are logged. The conditions combine (all must hold), and sample_one_in counts
+# per connection among the requests the other conditions left. Pick one of these shapes:
+#
+#   everything, for a test bed or a quiet cluster:      (leave access_log_options out)
+#   what failed or was slow, for production:            errors_only cannot be combined with
+#                                                       "or slow"; use min_duration alone and
+#                                                       let the error counters cover the rest,
+#                                                       or errors_only alone
+#   a sample, to keep rates and the driver mix visible: sample_one_in: 100
+access_log_options:
+  errors_only: true
+
+---
+# 2. Under every tcp_proxy that follows a cql_proxy: one JSON line per connection, written when
+#    it closes. The filter publishes what it learned as dynamic metadata, so this line carries
+#    the role, the driver and the request totals at a tiny fraction of the volume of (1). It is
+#    not affected by access_log_options. A key that is not known is null.
+access_log:
+- name: envoy.access_loggers.file
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+    path: /var/log/envoy/cql-connections.log
+    log_format:
+      json_format:
+        log: cql_connection
+        listener: contact
+        start: "%START_TIME%"
+        duration_ms: "%DURATION%"
+        client: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+        client_port: "%DOWNSTREAM_REMOTE_PORT%"
+        client_san: "%DOWNSTREAM_PEER_URI_SAN%"
+        upstream: "%UPSTREAM_HOST%"
+        bytes_received: "%BYTES_RECEIVED%"
+        bytes_sent: "%BYTES_SENT%"
+        flags: "%RESPONSE_FLAGS%"
+        termination: "%CONNECTION_TERMINATION_DETAILS%"
+        upstream_failure: "%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+        role: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:role)%"
+        keyspace: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:keyspace)%"
+        driver: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:driver_name)%"
+        driver_version: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:driver_version)%"
+        version: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:protocol_version)%"
+        compression: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:compression)%"
+        node: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:node)%"
+        requests: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:requests)%"
+        requests_failed: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:requests_failed)%"

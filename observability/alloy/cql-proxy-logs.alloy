@@ -1,0 +1,147 @@
+// Ships the access logs of cql_proxy to Loki. Expects the two JSON formats of
+// observability/envoy/access-log.yaml:
+//
+//   /var/log/envoy/cql-requests.log      one line per CQL request   (log = "cql_request")
+//   /var/log/envoy/cql-connections.log   one line per connection    (log = "cql_connection")
+//
+// Labels are the values that are bounded by the protocol or by the configuration:
+//
+//   job, instance   set below
+//   log             cql_request | cql_connection
+//   listener        the constant written into the log format, one per listener
+//   opcode          request opcode by name; requests only (about 10 values)
+//   status          ok | error | local_reply | superseded | connection_closed | event; requests only
+//   filename        added by loki.source.file; two values
+//
+// A few dozen streams for a handful of listeners. Role, keyspace, driver, client address, node
+// and error name are not bounded by anything the proxy controls: they go to structured metadata
+// (the Loki in use must have allow_structured_metadata) and can still be filtered and grouped
+// on in LogQL. Stream id, prepared statement id and client port are never labels and never
+// metadata: they are different on nearly every line and are only read from the line itself,
+// with `| json`, when one request is being looked for.
+//
+// Lines keep the time Alloy read them, which is when the response ended or the connection
+// closed. The `start` field is the request's start and can be much older (a request that never
+// got an answer is logged when its connection closes), old enough for Loki to refuse it.
+//
+// Not run here: there is no Alloy on the machine this was written on. `alloy fmt` and a look at
+// the first lines in Grafana are due when it is deployed.
+
+local.file_match "cql_envoy" {
+	path_targets = [{
+		__path__ = "/var/log/envoy/cql-*.log",
+		job      = "cql-envoy",
+		instance = "cql-envoy-1",
+	}]
+}
+
+loki.source.file "cql_envoy" {
+	targets    = local.file_match.cql_envoy.targets
+	forward_to = [loki.process.cql_envoy.receiver]
+}
+
+loki.process "cql_envoy" {
+	// Your own loki.write component.
+	forward_to = [loki.write.mon.receiver]
+
+	// Anything that does not start like a JSON object does not belong in these files.
+	stage.drop {
+		expression          = "^[^{]"
+		drop_counter_reason = "not_json"
+	}
+
+	stage.json {
+		expressions = {
+			log      = "",
+			listener = "",
+		}
+	}
+
+	stage.labels {
+		values = {
+			log      = "",
+			listener = "",
+		}
+	}
+
+	// ---- one line per CQL request ----
+	stage.match {
+		selector = "{log=\"cql_request\"}"
+
+		stage.json {
+			expressions = {
+				opcode         = "",
+				outcome        = "",
+				error_code     = "",
+				cql_error      = "error",
+				role           = "",
+				keyspace       = "",
+				consistency    = "",
+				driver         = "",
+				driver_version = "",
+				client         = "",
+				client_san     = "",
+				upstream       = "",
+			}
+		}
+
+		// One label for how the request ended, in place of outcome x response x error code.
+		// A value the filter does not know is null in the JSON and empty here.
+		stage.template {
+			source   = "status"
+			template = "{{ if .error_code }}error{{ else if eq .outcome \"response\" }}ok{{ else }}{{ .outcome }}{{ end }}"
+		}
+
+		stage.labels {
+			values = {
+				opcode = "",
+				status = "",
+			}
+		}
+
+		stage.structured_metadata {
+			values = {
+				cql_error      = "",
+				role           = "",
+				keyspace       = "",
+				consistency    = "",
+				driver         = "",
+				driver_version = "",
+				client         = "",
+				client_san     = "",
+				upstream       = "",
+			}
+		}
+	}
+
+	// ---- one line per connection (tcp_proxy, with the filter's dynamic metadata) ----
+	stage.match {
+		selector = "{log=\"cql_connection\"}"
+
+		stage.json {
+			expressions = {
+				role           = "",
+				driver         = "",
+				driver_version = "",
+				version        = "",
+				client         = "",
+				client_san     = "",
+				upstream       = "",
+				flags          = "",
+			}
+		}
+
+		stage.structured_metadata {
+			values = {
+				role           = "",
+				driver         = "",
+				driver_version = "",
+				version        = "",
+				client         = "",
+				client_san     = "",
+				upstream       = "",
+				flags          = "",
+			}
+		}
+	}
+}
