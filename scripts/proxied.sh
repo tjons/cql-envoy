@@ -29,6 +29,20 @@
 #                going to it and how many fail, then when each driver marks it down
 #                (and on which signal: its own connections, or Cassandra's DOWN event,
 #                timed by a listener on a surviving node), marks it up and uses it again
+#   requestlog   (REQUEST_LOG=json, with the filter) cql_proxy's per-request access
+#                log against what was sent: the scripted conversation on every
+#                listener entry by entry (opcodes and counts, roles only after
+#                AUTH_SUCCESS, error codes, consistency, prepared ids, durations),
+#                the driver workloads (driver name and version, roles, the refused
+#                write, the wrong password), the connection lines of tcp_proxy with
+#                the filter's metadata, and that no line holds a password, a bound
+#                value or statement text
+#   discovery    (DISCOVERY=eds) under a steady read load from every driver, the
+#                endpoints file is replaced by rename: one node removed, added
+#                again, marked UNHEALTHY, healthy again, and an invalid set (two
+#                nodes with one host id). Recorded: when Envoy's cluster follows,
+#                when each driver drops and regains the host and whether that came
+#                with the proxy's own event, and that the invalid set is rejected
 #   tls          transparent mTLS (PLAN 4.7), for the TLS_MODE of the run: every
 #                driver workload direct (mTLS to the node) and through the proxy;
 #                the audit log still shows the client's role, with the proxy as
@@ -82,6 +96,34 @@
 #                   client reach one node: drivers take the contact address for the
 #                   address of the node their control connection reached (PLAN 4.4).
 #                   round_robin: per connection in turn, which shows that problem.
+#     HEALTH_CHECK  0.25s (default) | another interval | off: a TCP health check on every
+#                   cluster (interval, timeout and no_traffic_interval; two failures take a
+#                   node out, one success brings it back), healthy_panic_threshold 0 and
+#                   update_merge_window 0s. off: none, as before 2026-12-18 on the node clusters.
+#     CLOSE_ON_UNHEALTHY  on (default) | off: close_connections_on_host_health_failure
+#     STATS_CONFIG  on (default) | off: the stats tag rule and histogram buckets of
+#                   observability/envoy/stats-config.yaml, and per-endpoint cluster stats
+#     With the filter (CQL_FILTER=on):
+#     NODE_EVENTS   on (default) | off: in mirrored mode the topology block names the contact
+#                   cluster, and cql_proxy sends STATUS_CHANGE and TOPOLOGY_CHANGE events
+#                   itself from that cluster's host health
+#     RESET_ON_DEAD on (default) | off: reset_until_upstream_responds, so that a client sent
+#                   to a dead node gets a TCP reset and not an orderly close
+#     EVENT_ADDRESS_MODE, INTERNODE_ADDRESS_MODE   passed to the topology block when set
+#                   (BY_DRIVER | REWRITE | KEEP_ORIGINAL; INTERNODE_BY_DRIVER |
+#                   INTERNODE_KEEP | INTERNODE_ADVERTISE); default: the filter decides by driver
+#     REQUEST_LOG   off (default) | json: cql_proxy's access_log, one JSON line per request
+#                   and event in <run>/access.log.requests. REQUEST_LOG_ERRORS_ONLY=on,
+#                   REQUEST_LOG_MIN_DURATION=0.1s and REQUEST_LOG_SAMPLE=N go to
+#                   access_log_options. The tcp_proxy line per connection in <run>/access.log
+#                   carries the filter's connection metadata either way.
+#     DISCOVERY     static (default): a listener and a cluster per node.
+#                   eds: one wildcard listener and one cluster "cassandra" whose endpoints
+#                   Envoy reads from <run>/eds/cassandra.yaml (host id and advertised address
+#                   in each endpoint's envoy.lb metadata; replaced by rename), subset load
+#                   balancing on host_id and route_by_local_address. Address layout only.
+#                   Without the filter nothing asks for a node, so every address is the
+#                   contact address.
 #     ENVOY_CONCURRENCY  worker threads (default: Envoy's, one per CPU)
 #     ENVOY_ARGS    extra command-line arguments, e.g. "-l debug"
 #   PROXY_KIND=socat
@@ -155,9 +197,8 @@
 #     One address, PROXY_IP: the contact port and NODE_PORT_BASE+i-1 for node
 #     i. Still a supported configuration for Python and Java; gocql (hosts
 #     keyed by address) and Node (one port for all peers) cannot use it.
-#   TOPOLOGY_MODE=mirrored with the address layout needs TOPOLOGY_TEMPLATE, a
-#   file with the "topology" (and "topology_node") sections for the proto of
-#   the day; the block in envoy.yaml.tmpl is the port-per-node one.
+#   TOPOLOGY_TEMPLATE, optional: a file with replacement "topology" and
+#   "topology_node" sections, should the proto change before envoy.yaml.tmpl does.
 #
 # Other settings (environment)
 #   CONTACT_PORT=9042  NODE_PORT_BASE=19001 (port layout only)  ADMIN_PORT=9901
@@ -167,6 +208,11 @@
 #   PASSTHROUGH_CASES=<regex>      only matching cases, e.g. 'v5|badcreds'
 #   CASE_TIMEOUT=300               seconds before a workload run is killed
 #   BENCH_OPS=200000 BENCH_THREADS=32 BENCH_REPS=3
+#   BENCH_REQUEST_LOG=off          on: a third leg through a second Envoy (at TLS_FAULT_IP) that is
+#                                  the same but writes the per-request log, measured against the
+#                                  proxied leg: what logging every request costs
+#   DISCOVERY_NODE=3 DISCOVERY_HOLD_SECS=15   discovery: the node that is removed, and how long
+#                                  each state is left in place
 #   BENCH_SCOPE=node               node: client pinned to node 1 (whitelist), direct at the node,
 #                                  proxied at its per-node endpoint, so every request crosses the proxy.
 #                                  cluster: bench.sh's own invocation, proxied at the contact endpoint;
@@ -193,6 +239,22 @@ NETNS_IMAGE="${NETNS_IMAGE:-$CASSANDRA_IMAGE}"
 CQL_FILTER="${CQL_FILTER:-on}"
 TOPOLOGY_MODE="${TOPOLOGY_MODE:-passthrough}"
 CONTACT_LB="${CONTACT_LB:-source_ip}"
+HEALTH_CHECK="${HEALTH_CHECK:-0.25s}"
+CLOSE_ON_UNHEALTHY="${CLOSE_ON_UNHEALTHY:-on}"
+STATS_CONFIG="${STATS_CONFIG:-on}"
+NODE_EVENTS="${NODE_EVENTS:-on}"
+RESET_ON_DEAD="${RESET_ON_DEAD:-on}"
+EVENT_ADDRESS_MODE="${EVENT_ADDRESS_MODE:-}"
+INTERNODE_ADDRESS_MODE="${INTERNODE_ADDRESS_MODE:-}"
+REQUEST_LOG="${REQUEST_LOG:-off}"
+REQUEST_LOG_ERRORS_ONLY="${REQUEST_LOG_ERRORS_ONLY:-off}"
+REQUEST_LOG_MIN_DURATION="${REQUEST_LOG_MIN_DURATION:-}"
+REQUEST_LOG_SAMPLE="${REQUEST_LOG_SAMPLE:-0}"
+DISCOVERY="${DISCOVERY:-static}"
+BENCH_REQUEST_LOG="${BENCH_REQUEST_LOG:-off}"
+DISCOVERY_NODE="${DISCOVERY_NODE:-3}"
+DISCOVERY_HOLD_SECS="${DISCOVERY_HOLD_SECS:-15}"
+EDS_ARGS=()                        # what gen-envoy-config.py --emit endpoints needs; set by start_proxy
 ENVOY_CONCURRENCY="${ENVOY_CONCURRENCY:-}"
 ENVOY_ARGS="${ENVOY_ARGS:-}"
 NETWORK=cqltb
@@ -368,6 +430,9 @@ preflight() {
   fi
   local used ip wanted=("$PROXY_IP")
   [[ "$TLS_MODE" != off && " ${scenarios[*]} " == *" tls "* ]] && wanted+=("$TLS_FAULT_IP")
+  if [[ "$BENCH_REQUEST_LOG" == on && " ${scenarios[*]} " == *" bench "* && " ${wanted[*]} " != *" $TLS_FAULT_IP "* ]]; then
+    wanted+=("$TLS_FAULT_IP")
+  fi
   if want_rotation; then
     [[ " ${wanted[*]} " == *" $TLS_FAULT_IP "* ]] || wanted+=("$TLS_FAULT_IP")
     wanted+=("$PROBE_IP")
@@ -389,6 +454,16 @@ preflight() {
     envoy)
       [[ "$CQL_FILTER" == on || "$CQL_FILTER" == off ]] || die "CQL_FILTER must be on or off"
       [[ "$CONTACT_LB" == source_ip || "$CONTACT_LB" == round_robin ]] || die "CONTACT_LB must be source_ip or round_robin"
+      local onoff
+      for onoff in CLOSE_ON_UNHEALTHY STATS_CONFIG NODE_EVENTS RESET_ON_DEAD REQUEST_LOG_ERRORS_ONLY BENCH_REQUEST_LOG; do
+        [[ "${!onoff}" == on || "${!onoff}" == off ]] || die "$onoff must be on or off"
+      done
+      [[ "$REQUEST_LOG" == off || "$REQUEST_LOG" == json ]] || die "REQUEST_LOG must be off or json"
+      [[ "$DISCOVERY" == static || "$DISCOVERY" == eds ]] || die "DISCOVERY must be static or eds"
+      [[ "$DISCOVERY" == static || "$PROXY_LAYOUT" == address ]] || die "DISCOVERY=eds needs PROXY_LAYOUT=address (one listener serves every address on one port)"
+      [[ "$DISCOVERY" == static || " ${scenarios[*]} " != *" rotation "* ]] || die "the rotation scenario needs DISCOVERY=static (its probe listener)"
+      [[ "$REQUEST_LOG" == off || "$CQL_FILTER" == on ]] || die "REQUEST_LOG=json needs CQL_FILTER=on: the per-request log is cql_proxy's"
+      [[ "$BENCH_REQUEST_LOG" == off || "$CQL_FILTER" == on ]] || die "BENCH_REQUEST_LOG=on needs CQL_FILTER=on"
       if [[ "$ENVOY_BIN" != image ]]; then
         [[ -f "$ENVOY_BIN" && -x "$ENVOY_BIN" ]] || die "ENVOY_BIN=$ENVOY_BIN is not an executable file.
   On the build VM, after the contrib build:  envoy-build run 'cp -L bazel-bin/contrib/exe/envoy-static /build/envoy-contrib'
@@ -577,11 +652,18 @@ add_proxy_addresses() {
 envoy_version=""
 launch_envoy() {
   local name="$1" ip="$2" dir="$3" after="$4" i; shift 4
+  local behaviour=(--health-check "$HEALTH_CHECK" --close-on-unhealthy "$CLOSE_ON_UNHEALTHY" --stats-config "$STATS_CONFIG"
+                   --node-events "$NODE_EVENTS" --reset-on-dead "$RESET_ON_DEAD")
+  [[ -n "$EVENT_ADDRESS_MODE" ]] && behaviour+=(--event-address-mode "$EVENT_ADDRESS_MODE")
+  [[ -n "$INTERNODE_ADDRESS_MODE" ]] && behaviour+=(--internode-address-mode "$INTERNODE_ADDRESS_MODE")
   python3 "$lib/gen-envoy-config.py" "$@" --admin-port "$ADMIN_PORT" --access-log /run-dir/access.log \
     --cql-filter "$CQL_FILTER" --tls-mode "$TLS_MODE" --tls-dir /tls --upstream-connect "$UPSTREAM_CONNECT" \
-    --tls-secrets "$TLS_SECRETS" --sds-dir /sds --contact-lb "$CONTACT_LB" >"$dir/envoy.yaml" ||
+    --tls-secrets "$TLS_SECRETS" --sds-dir /sds --contact-lb "$CONTACT_LB" "${behaviour[@]}" >"$dir/envoy.yaml" ||
     { say "generating the Envoy config failed"; return 1; }
   local bin=envoy mount=()
+  # --discovery eds: the endpoints file lives in <dir>/eds, mounted as a directory so that Envoy
+  # sees a new file being renamed into place.
+  [[ " $* " == *" --discovery eds "* ]] && mount+=(-v "$dir/eds:/eds")
   if [[ "$ENVOY_BIN" != image ]]; then
     bin=/envoy-under-test
     mount=(-v "$(readlink -f "$ENVOY_BIN"):$bin:ro")
@@ -640,16 +722,27 @@ publish_secrets() {
 
 # The deliberately broken Envoy of the tls scenario: start_fault_proxy <fault> <directory>.
 # One address, the contact port and a port per node; stopped with stop_fault_proxy.
-start_fault_proxy() {
-  local nodes="" listen="" i
+start_fault_proxy() { start_aux_proxy "$2" --tls-fault "$1"; }
+# A second Envoy at TLS_FAULT_IP with the settings of the run plus <gen-envoy-config arguments>:
+# start_aux_proxy <directory> <arguments...>. One address, the contact port and a port per node.
+start_aux_proxy() {
+  local d="$1" nodes="" listen="" i; shift
   for i in 1 2 3; do
     nodes+="${nodes:+,}${NODE_IPS[i-1]}:$NODE_CQL_PORT"
     listen+="${listen:+,}0.0.0.0:$(( NODE_PORT_BASE + i - 1 ))"
   done
-  mkdir -p "$2"; : >"$2/access.log"
-  launch_envoy "$fault_name" "$TLS_FAULT_IP" "$2" : --nodes "$nodes" --node-listen "$listen" \
-    --contact-listen "0.0.0.0:$CONTACT_PORT" --tls-fault "$1" || return 1
-  wait_tcp "$TLS_FAULT_IP" "$CONTACT_PORT" 15 || { say "the broken proxy does not accept connections on $TLS_FAULT_IP:$CONTACT_PORT"; return 1; }
+  mkdir -p "$d"; : >"$d/access.log"
+  launch_envoy "$fault_name" "$TLS_FAULT_IP" "$d" : --nodes "$nodes" --node-listen "$listen" \
+    --contact-listen "0.0.0.0:$CONTACT_PORT" "$@" || return 1
+  wait_tcp "$TLS_FAULT_IP" "$CONTACT_PORT" 15 || { say "the second proxy does not accept connections on $TLS_FAULT_IP:$CONTACT_PORT"; return 1; }
+}
+# The endpoints file of DISCOVERY=eds, replaced the way a discovery agent must do it (new file,
+# renamed over the old): publish_endpoints <directory> [--eds-omit N | --eds-unhealthy N | ...]
+publish_endpoints() {
+  local d="$1"; shift
+  mkdir -p "$d"
+  python3 "$lib/gen-envoy-config.py" "${EDS_ARGS[@]}" --emit endpoints "$@" >"$d/.cassandra.yaml.new" &&
+    mv -f "$d/.cassandra.yaml.new" "$d/cassandra.yaml"
 }
 stop_fault_proxy() {  # <directory>
   docker stop -t 5 "$fault_name" >/dev/null 2>&1 || true
@@ -712,10 +805,22 @@ start_proxy() {
     else
       gen+=(--contact-listen "0.0.0.0:$CONTACT_PORT")
     fi
-    if [[ "$TOPOLOGY_MODE" != passthrough ]]; then
+    if [[ "$TOPOLOGY_MODE" != passthrough || "$DISCOVERY" == eds ]]; then
       local ids; ids="$(node_host_ids)" || return 1
       gen+=(--advertise "$advertise" --host-ids "$ids")
       [[ -n "$TOPOLOGY_TEMPLATE" ]] && gen+=(--topology-template "$TOPOLOGY_TEMPLATE")
+    fi
+    if [[ "$DISCOVERY" == eds ]]; then
+      gen+=(--discovery eds --eds-path /eds/cassandra.yaml)
+      EDS_ARGS=("${gen[@]}" --access-log /dev/null --tls-mode "$TLS_MODE")
+      publish_endpoints "$RUN/eds" || { say "writing the endpoints file failed"; return 1; }
+    fi
+    if [[ "$REQUEST_LOG" == json ]]; then
+      gen+=(--request-log /run-dir/access.log.requests)
+      [[ "$REQUEST_LOG_ERRORS_ONLY" == on ]] && gen+=(--request-log-errors-only)
+      [[ -n "$REQUEST_LOG_MIN_DURATION" ]] && gen+=(--request-log-min-duration "$REQUEST_LOG_MIN_DURATION")
+      (( REQUEST_LOG_SAMPLE > 1 )) && gen+=(--request-log-sample "$REQUEST_LOG_SAMPLE")
+      : >"$RUN/access.log.requests"
     fi
     if [[ "$TLS_MODE" != off && "$TLS_SECRETS" == sds ]]; then
       SDS_HOST_DIR="$RUN/sds"
@@ -744,8 +849,8 @@ proxy_alive() {
     { say "the proxy container is no longer running (see $RUN/envoy.log, $RUN/proxy.stdout.log)"; return 1; }
 }
 
-proxy_cpu_usec() {  # CPU time the proxy container has used, from its cgroup (v2, then v1)
-  docker exec "$proxy_name" sh -c '
+proxy_cpu_usec() {  # CPU time a proxy container (default: the proxy) has used, from its cgroup (v2, then v1)
+  docker exec "${1:-$proxy_name}" sh -c '
     if [ -r /sys/fs/cgroup/cpu.stat ]; then awk "/^usage_usec/{print \$2}" /sys/fs/cgroup/cpu.stat
     elif [ -r /sys/fs/cgroup/cpuacct/cpuacct.usage ]; then echo $(( $(cat /sys/fs/cgroup/cpuacct/cpuacct.usage) / 1000 ))
     fi' 2>/dev/null
@@ -830,6 +935,13 @@ scenario_stats() {
   done
   sleep 2
   scrape_stats "$dir/stats-2.json"
+  # The same stats as Prometheus would scrape them, checked against what the dashboards, rules
+  # and alerts of observability/ refer to.
+  curl -sf -m 10 "http://$PROXY_IP:$ADMIN_PORT/stats/prometheus" -o "$dir/stats.prom" || say "cannot read /stats/prometheus"
+  if [[ -s "$dir/stats.prom" && -f "$root/observability/tools/check-metrics.py" ]]; then
+    python3 "$root/observability/tools/check-metrics.py" "$dir/stats.prom" >"$dir/check-metrics.txt" 2>&1
+    echo "$?" >"$dir/check-metrics.rc"
+  fi
   proxy_alive
   python3 "$report" stats --run "$RUN"
 }
@@ -884,27 +996,51 @@ scenario_bench() {
   python3 "$report" init --run "$RUN" "bench_ops=$BENCH_OPS" "bench_threads=$BENCH_THREADS" "bench_reps=$BENCH_REPS" \
     "bench_scope=$BENCH_SCOPE" "bench_direct_target=$dhost:$dport" "bench_proxied_target=$phost:$pport"
   printf 'rep\top\tpath\ttarget\tlog\thdr\tcpu_before_usec\tcpu_after_usec\twall_ms\trc\n' >"$dir/runs.tsv"
+  # Optional third leg: the same proxy with the per-request log on, as a second Envoy.
+  local lhost="$TLS_FAULT_IP" lport="$CONTACT_PORT" third="" cname
+  if [[ "$BENCH_REQUEST_LOG" == on ]]; then
+    local largs=(--request-log /run-dir/access.log.requests --topology-mode "$TOPOLOGY_MODE")
+    if [[ "$TOPOLOGY_MODE" != passthrough ]]; then
+      local ids adv="$TLS_FAULT_IP:$CONTACT_PORT" i; ids="$(node_host_ids)"
+      for i in 1 2 3; do adv+=",$TLS_FAULT_IP:$(( NODE_PORT_BASE + i - 1 ))"; done
+      largs+=(--advertise "$adv" --host-ids "$ids")
+    fi
+    start_aux_proxy "$dir/logleg" "${largs[@]}"
+    [[ "$BENCH_SCOPE" == node ]] && lport="$NODE_PORT_BASE"
+    third=" proxied-log"
+    python3 "$report" init --run "$RUN" "bench_log_target=$lhost:$lport"
+  fi
   local flip=0
   for (( rep = 1; rep <= BENCH_REPS; rep++ )); do
     for op in write read; do
       # Interleave, and swap the order every time, so drift (compaction, caches, a neighbour)
       # does not always land on the same side: write D P, read P D, write D P, ... With an odd
       # number of operations per repetition the order of each operation also alternates by rep.
-      if (( flip )); then order="proxied direct"; else order="direct proxied"; fi
+      if (( flip )); then order="$third proxied direct"; else order="direct proxied$third"; fi
       flip=$(( 1 - flip ))
       for path in $order; do
-        if [[ "$path" == direct ]]; then host="$dhost"; port="$dport"; else host="$phost"; port="$pport"; fi
+        cname="$proxy_name"
+        case "$path" in
+          direct) host="$dhost"; port="$dport" ;;
+          proxied) host="$phost"; port="$pport" ;;
+          proxied-log) host="$lhost"; port="$lport"; cname="$fault_name" ;;
+        esac
         log="$op-$path-rep$rep.log"; hdr="$op-$path-rep$rep.hdr"; rc=0
-        cpu0="$(proxy_cpu_usec)"; start="$(now_ms)"
+        cpu0="$(proxy_cpu_usec "$cname")"; start="$(now_ms)"
         stress "$dir/$log" "$hdr" "$op" "$host" "$port" "$whitelist" || rc=$?
-        cpu1="$(proxy_cpu_usec)"
+        cpu1="$(proxy_cpu_usec "$cname")"
         printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rep" "$op" "$path" "$host:$port" "$log" "$hdr" \
           "$cpu0" "$cpu1" "$(( $(now_ms) - start ))" "$rc" >>"$dir/runs.tsv"
-        printf '  rep %s %-5s %-8s exit %s  %s\n' "$rep" "$op" "$path" "$rc" \
+        printf '  rep %s %-5s %-11s exit %s  %s\n' "$rep" "$op" "$path" "$rc" \
           "$(grep -E '^(Op rate|Latency median|Latency 99th)' "$dir/$log" | sed 's/ *\[.*//; s/  */ /g' | paste -sd';')" >&2
       done
     done
   done
+  if [[ -n "$third" ]]; then
+    wc -l <"$dir/logleg/access.log.requests" >"$dir/logleg/request-log-lines.txt" 2>/dev/null || true
+    stop_fault_proxy "$dir/logleg"
+    rm -f "$dir/logleg/access.log.requests"   # hundreds of megabytes; the line count is kept
+  fi
   proxy_alive
   # In the style of bench/results/, never over an existing file (the baseline stays).
   local base="$root/bench/results/$(date +%Y-%m-%d)-proxied-$PROXY_KIND"
@@ -930,8 +1066,10 @@ scenario_failover() {
       started=""
       for driver in $DRIVERS; do
         DOCKER_OPTS=(-d)
+        # gocql's own log says which error its connections got (a reset, or an end of file).
+        local dlog=(); [[ "$driver" == gocql ]] && dlog=(--driver-log info)
         workload_container "$driver" "cqltb-px-$$-fo-$driver" "$host" "$port" --proto "$(top_proto "$driver")" \
-          --scenario failover --duration 3600 >/dev/null
+          --scenario failover --duration 3600 "${dlog[@]}" >/dev/null
         started+="${started:+,}$driver"
       done
       # Cassandra's own DOWN and UP events, as a client registered on a surviving node gets them
@@ -941,6 +1079,21 @@ scenario_failover() {
       python3 "$lib/cqlevents.py" --host "$survivor" --port "$NODE_CQL_PORT" --user "$RW_ROLE" --pass "$RW_PASS" "${etls[@]}" \
         >"$dir/events-$mode-rep$rep.log" 2>&1 &
       epid=$!
+      # What a client gets that connects to the victim's address, ten times a second, from before
+      # the kill until after the restart: a reset or an orderly close (drivers tell them apart).
+      local ctls=() ppid="" dpid s_node=$(( n % 3 + 1 ))
+      needs_tls "$host" && ctls=(--tls-ca "$TLS_DIR/ca.crt" --tls-cert "$TLS_DIR/clients/$CLIENT_CERT.crt" --tls-key "$TLS_DIR/clients/$CLIENT_CERT.key")
+      python3 "$lib/deadprobe.py" --host "$host" --port "$port" --interval-ms 100 --timeout 3 "${ctls[@]}" \
+        --duration $(( FAILOVER_WARM_SECS + FAILOVER_DOWN_SECS + 45 )) >"$dir/deadprobe-$mode-rep$rep.log" 2>&1 &
+      dpid=$!
+      if [[ "$mode" == proxied && "$PROXY_KIND" == envoy ]]; then
+        # The same registration through the proxy, at a surviving node's address: with node events
+        # on, the proxy's own DOWN arrives here long before Cassandra's.
+        python3 "$lib/cqlevents.py" --host "$(node_ep_host "$s_node")" --port "$(node_ep_port "$s_node")" \
+          --user "$RW_ROLE" --pass "$RW_PASS" "${ctls[@]}" >"$dir/events-proxy-$mode-rep$rep.log" 2>&1 &
+        ppid=$!
+        scrape_stats "$dir/stats-$mode-rep$rep-0.json" || true
+      fi
       say "failover $mode rep $rep: $started reading through $host:$port; warming up ${FAILOVER_WARM_SECS}s"
       sleep "$FAILOVER_WARM_SECS"
       t_kill="$(now_ms)"; docker kill "$victim" >/dev/null
@@ -968,7 +1121,8 @@ scenario_failover() {
         docker logs "cqltb-px-$$-fo-$driver" >"$dir/$driver-$mode-rep$rep.log" 2>&1 || true
         docker rm -f "cqltb-px-$$-fo-$driver" >/dev/null 2>&1 || true
       done
-      kill "$epid" 2>/dev/null || true; wait "$epid" 2>/dev/null || true
+      kill "$epid" "$dpid" $ppid 2>/dev/null || true; wait "$epid" "$dpid" $ppid 2>/dev/null || true
+      [[ -n "$ppid" ]] && { scrape_stats "$dir/stats-$mode-rep$rep-1.json" || true; }
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rep" "$mode" "$host:$port" "$victim_ip:$NODE_CQL_PORT" "$started" "$t_kill" "$t_start" "$t_ready" "$t_end" >>"$dir/rounds.tsv"
       wait_node_healthy "$victim" || { say "$victim is not healthy again"; return 1; }
       sleep 10   # let gossip settle before the next kill
@@ -1256,6 +1410,152 @@ scenario_rotation() {
   python3 "$report" rotation --run "$RUN"
 }
 
+scenario_requestlog() {
+  local dir="$RUN/requestlog" since i driver proto
+  mkdir -p "$dir"; since="$(date +%s)"
+  ensure_probe_table
+  local ptls=()
+  needs_tls "$PROXY_IP" && ptls=(--tls-ca "$TLS_DIR/ca.crt" --tls-cert "$TLS_DIR/clients/$CLIENT_CERT.crt" --tls-key "$TLS_DIR/clients/$CLIENT_CERT.key")
+  python3 "$report" init --run "$RUN" \
+    "requestlog_options=errors_only=$REQUEST_LOG_ERRORS_ONLY min_duration=$REQUEST_LOG_MIN_DURATION sample=$REQUEST_LOG_SAMPLE" \
+    "host_ip=$(docker network inspect "$NETWORK" -f '{{(index .IPAM.Config 0).Gateway}}')" \
+    "client_spiffe@json={\"$CLIENT_CERT\":\"$( [[ "$TLS_MODE" == both ]] && spiffe_id "$TLS_DIR/clients/$CLIENT_CERT.crt")\"}"
+  # 1. The scripted conversation on every listener: every frame it sends is known.
+  printf 'name\ttarget\tstart_ms\tend_ms\ttag\n' >"$dir/probes.tsv"
+  local name host port t0
+  for i in 0 1 2 3; do
+    if (( i == 0 )); then name=contact; host="$PROXY_IP"; port="$CONTACT_PORT"; else name="node$i"; host="$(node_ep_host "$i")"; port="$(node_ep_port "$i")"; fi
+    t0="$(now_ms)"
+    python3 "$lib/cqlprobe.py" --host "$host" --port "$port" --tag "r$$-$name" "${ptls[@]}" >"$dir/probe-$name.json" || true
+    printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$host:$port" "$t0" "$(now_ms)" "r$$-$name" >>"$dir/probes.tsv"
+    sleep 0.3
+  done
+  # 2. Driver workloads through the contact address.
+  for driver in $DRIVERS; do
+    proto="$(top_proto "$driver")"
+    run_case "$dir" "$driver" full     proxied "$PROXY_IP" "$CONTACT_PORT" "$RW_ROLE,$RO_ROLE" "$proto" --scenario full
+    run_case "$dir" "$driver" badcreds proxied "$PROXY_IP" "$CONTACT_PORT" "$RW_ROLE" "$proto" --scenario badcreds
+  done
+  sleep 3   # both logs are flushed every 500 ms; connection lines are written at close
+  cp "$RUN/access.log.requests" "$dir/requests.log"
+  cp "$RUN/access.log" "$dir/access.log"
+  proxy_alive
+  python3 "$report" requestlog --run "$RUN"
+}
+
+scenario_discovery() {
+  local dir="$RUN/discovery" eds="$RUN/eds" admin="http://$PROXY_IP:$ADMIN_PORT" n="$DISCOVERY_NODE" driver
+  [[ "$n" =~ ^[123]$ ]] || { say "DISCOVERY_NODE must be 1, 2 or 3"; return 1; }
+  local addr="${NODE_IPS[n-1]}" adv_host adv_port other=$(( n % 3 + 1 )) rec="$RUN/discovery/steps.jsonl" base="$RUN/discovery/.stats-base.json"
+  adv_host="$(node_ep_host "$n")"; adv_port="$(node_ep_port "$n")"
+  mkdir -p "$dir"; : >"$rec"
+  ensure_probe_table
+  local filter=0; [[ "$CQL_FILTER" == on && "$TOPOLOGY_MODE" == mirrored ]] && filter=1
+  python3 "$report" init --run "$RUN" "discovery_node=$n" "discovery_node_address=$addr" "discovery_node_endpoint=$adv_host:$adv_port" \
+    "discovery_hold_secs=$DISCOVERY_HOLD_SECS"
+  local ctls=()
+  needs_tls "$PROXY_IP" && ctls=(--tls-ca "$TLS_DIR/ca.crt" --tls-cert "$TLS_DIR/clients/$CLIENT_CERT.crt" --tls-key "$TLS_DIR/clients/$CLIENT_CERT.key")
+  local counters='^cql\..*\.(update_rejected|node_added|node_removed|node_down|node_up|topology_events_synthesized|hosts_without_metadata|hosts_invalid|cx_unknown_local_address)$|^cluster\.cassandra\.(membership_total|membership_healthy|update_success|update_rejected)$'
+  rp() { python3 "$lib/rotprobe.py" "$@" --record "$rec"; }
+  mark() { printf '%s\t%s\n' "$1" "$(now_ms)" >>"$dir/marks.tsv"; }
+  hosts() { local st="$1" what="$2"; shift 2; rp hosts --step "$st" --what "$what" --admin "$admin" --cluster cassandra --wait 15 "$@"; }
+  counters_before() { rp stats --step - --admin "$admin" --name "$counters" --save "$base"; }
+  counted() { local st="$1" what="$2"; shift 2; local e=() x; for x in "$@"; do e+=(--expect "$x"); done
+              rp stats --step "$st" --what "$what" --admin "$admin" --name "$counters" --baseline "$base" "${e[@]}"; }
+  # cql <step> <what> <host> <ok|fail>: a new connection to one of the proxy's addresses
+  cql() { rp cql --step "$1" --what "$2" --host "$3" --port "$CONTACT_PORT" "${ctls[@]}" --expect "$4" --retry 5; }
+  printf 'mark\tms\n' >"$dir/marks.tsv"
+
+  # Events as a registered client gets them: through the proxy (its own, and Cassandra's that it
+  # forwards), and from a node directly (nothing happens to Cassandra here, so nothing is expected).
+  local epid ppid etls=()
+  needs_tls "${NODE_IPS[other-1]}" && etls=(--tls-ca "$TLS_DIR/ca.crt" --tls-cert "$TLS_DIR/clients/admin.crt" --tls-key "$TLS_DIR/clients/admin.key")
+  python3 "$lib/cqlevents.py" --host "${NODE_IPS[other-1]}" --port "$NODE_CQL_PORT" --user "$RW_ROLE" --pass "$RW_PASS" "${etls[@]}" \
+    >"$dir/events-cassandra.log" 2>&1 &
+  epid=$!
+  python3 "$lib/cqlevents.py" --host "$(node_ep_host "$other")" --port "$(node_ep_port "$other")" --user "$RW_ROLE" --pass "$RW_PASS" "${ctls[@]}" \
+    >"$dir/events-proxy.log" 2>&1 &
+  ppid=$!
+  for driver in $DRIVERS; do
+    DOCKER_OPTS=(-d)
+    local dlog=(); [[ "$driver" == gocql ]] && dlog=(--driver-log info)
+    workload_container "$driver" "cqltb-px-$$-disc-$driver" "$PROXY_IP" "$CONTACT_PORT" --proto "$(top_proto "$driver")" \
+      --scenario failover --duration 3600 "${dlog[@]}" >/dev/null
+  done
+  say "discovery: $DRIVERS reading through $PROXY_IP:$CONTACT_PORT; warming up ${FAILOVER_WARM_SECS}s"
+  sleep "$FAILOVER_WARM_SECS"
+  hosts baseline "Envoy has every node, healthy" --healthy "${NODE_IPS[0]}" --healthy "${NODE_IPS[1]}" --healthy "${NODE_IPS[2]}"
+  cql baseline "a new connection to the contact address works" "$PROXY_IP" ok
+  (( filter )) && cql baseline "and one to node $n's address" "$adv_host" ok
+
+  # 1. Node n leaves the endpoints file.
+  counters_before; mark remove
+  publish_endpoints "$eds" --eds-omit "$n"
+  hosts remove "the node leaves Envoy's cluster when the file is replaced" --absent "$addr"
+  counted remove "counters" 'cluster\.cassandra\.update_success=>0' 'cluster\.cassandra\.membership_total=-1' \
+    $( (( filter )) && echo 'node_removed=>0' )
+  cql remove "the contact address still serves" "$PROXY_IP" ok
+  (( filter )) && rp cql --step remove --what "a connection to the removed node's address is refused" \
+    --host "$adv_host" --port "$adv_port" "${ctls[@]}" --expect fail
+  sleep "$DISCOVERY_HOLD_SECS"
+
+  # 2. It comes back.
+  counters_before; mark add
+  publish_endpoints "$eds"
+  hosts add "the node is back in the cluster and healthy" --healthy "$addr"
+  counted add "counters" 'cluster\.cassandra\.membership_total=1' $( (( filter )) && echo 'node_added=>0' )
+  (( filter )) && cql add "its address serves again" "$adv_host" ok
+  sleep "$DISCOVERY_HOLD_SECS"
+
+  # 3. Discovery says it is unhealthy, although it answers.
+  counters_before; mark unhealthy
+  publish_endpoints "$eds" --eds-unhealthy "$n"
+  hosts unhealthy "the node is unhealthy by discovery" --unhealthy "$addr"
+  counted unhealthy "counters" 'cluster\.cassandra\.membership_healthy=-1' 'cluster\.cassandra\.membership_total=0' \
+    $( (( filter )) && echo 'node_down=>0' )
+  cql unhealthy "the contact address still serves" "$PROXY_IP" ok
+  (( filter )) && rp cql --step unhealthy --what "a connection to the unhealthy node's address is refused" \
+    --host "$adv_host" --port "$adv_port" "${ctls[@]}" --expect fail
+  sleep "$DISCOVERY_HOLD_SECS"
+
+  # 4. And healthy again.
+  counters_before; mark healthy
+  publish_endpoints "$eds"
+  hosts healthy "the node is healthy again" --healthy "$addr"
+  counted healthy "counters" 'cluster\.cassandra\.membership_healthy=1' $( (( filter )) && echo 'node_up=>0' )
+  sleep "$DISCOVERY_HOLD_SECS"
+
+  # 5. A set of endpoints that makes no usable node map: two nodes with one host id. Envoy itself
+  #    takes it (it is a valid ClusterLoadAssignment); cql_proxy must keep the last good map.
+  counters_before; mark invalid
+  publish_endpoints "$eds" --eds-duplicate-host-id
+  sleep 2
+  if (( filter )); then
+    counted invalid "cql_proxy rejects the set and keeps the last good map" 'update_rejected=>0' 'node_removed=0' 'node_added=0'
+    cql invalid "node 1's address still serves" "$(node_ep_host 1)" ok
+    cql invalid "node 2's address still serves" "$(node_ep_host 2)" ok
+  else
+    rp note --step invalid --what "two endpoints with one host id: only cql_proxy can reject that; not checked without the filter" --pass true \
+      --detail "Envoy alone accepts the set"
+  fi
+  cql invalid "the contact address still serves" "$PROXY_IP" ok
+  publish_endpoints "$eds"; mark restored
+  sleep 3
+  hosts restored "every node is there and healthy at the end" --healthy "${NODE_IPS[0]}" --healthy "${NODE_IPS[1]}" --healthy "${NODE_IPS[2]}"
+  mark end
+
+  for driver in $DRIVERS; do
+    docker logs "cqltb-px-$$-disc-$driver" >"$dir/steady-$driver.log" 2>&1 || true
+    docker rm -f "cqltb-px-$$-disc-$driver" >/dev/null 2>&1 || true
+  done
+  kill "$epid" "$ppid" 2>/dev/null || true; wait "$epid" "$ppid" 2>/dev/null || true
+  sleep 3
+  cp "$RUN/access.log" "$dir/access.log"
+  scrape_stats "$dir/stats-end.json" || true
+  proxy_alive
+  python3 "$report" discovery --run "$RUN"
+}
+
 # ---- main -----------------------------------------------------------------------------------------
 
 (( $# )) || usage
@@ -1265,7 +1565,7 @@ for s in "$@"; do
     all) scenarios+=(passthrough audit stats mirrored bench failover)
          [[ "$TLS_MODE" != off ]] && scenarios+=(tls)
          [[ "$TLS_MODE" != off && "$TLS_SECRETS" == sds ]] && scenarios+=(rotation) ;;
-    passthrough|audit|stats|mirrored|bench|failover|tls|rotation) scenarios+=("$s") ;;
+    passthrough|audit|stats|mirrored|bench|failover|tls|rotation|requestlog|discovery) scenarios+=("$s") ;;
     -h|--help|help) usage ;;
     *) say "unknown scenario '$s'"; usage ;;
   esac
@@ -1284,6 +1584,9 @@ expect_all_proxied=0; [[ "$TOPOLOGY_MODE" != passthrough ]] && expect_all_proxie
 python3 "$report" init --run "$RUN" \
   "proxy_kind=$PROXY_KIND" "proxy_ip=$PROXY_IP" "contact_port=$CONTACT_PORT" "admin_port=$ADMIN_PORT" \
   "proxy_layout=$PROXY_LAYOUT" "contact_endpoint=$PROXY_IP:$CONTACT_PORT" "tls_mode=$TLS_MODE" "testbed_tls=$TESTBED_TLS" "upstream_connect=$UPSTREAM_CONNECT" "tls_secrets=$TLS_SECRETS" "contact_lb=$CONTACT_LB" \
+  "discovery=$DISCOVERY" "health_check=$HEALTH_CHECK" "close_on_unhealthy=$CLOSE_ON_UNHEALTHY" "node_events=$NODE_EVENTS" \
+  "reset_on_dead=$RESET_ON_DEAD" "request_log=$REQUEST_LOG" "stats_config=$STATS_CONFIG" \
+  "event_address_mode=$EVENT_ADDRESS_MODE" "internode_address_mode=$INTERNODE_ADDRESS_MODE" \
   "node_endpoints@json=[\"$(node_ep 1)\",\"$(node_ep 2)\",\"$(node_ep 3)\"]" \
   "nodes@json=[\"${NODE_IPS[0]}\",\"${NODE_IPS[1]}\",\"${NODE_IPS[2]}\"]" \
   "driver_ips@json={\"gocql\":\"${DRIVER_IP[gocql]}\",\"python\":\"${DRIVER_IP[python]}\",\"java\":\"${DRIVER_IP[java]}\",\"node\":\"${DRIVER_IP[node]}\"}" \
@@ -1319,6 +1622,12 @@ for s in "${scenarios[@]}"; do
       [[ "$PROXY_KIND" == envoy && "$CQL_FILTER" != on ]] && skip="CQL_FILTER=off: no cql_proxy filter in the listeners" ;;
     mirrored)
       [[ "$PROXY_KIND" == envoy ]] || skip="the $PROXY_KIND stand-in has no access log and rewrites nothing; needs PROXY_KIND=envoy" ;;
+    requestlog)
+      if [[ "$PROXY_KIND" != envoy || "$CQL_FILTER" != on ]]; then skip="the per-request log is cql_proxy's: needs PROXY_KIND=envoy and CQL_FILTER=on"
+      elif [[ "$REQUEST_LOG" != json ]]; then skip="REQUEST_LOG=off: set REQUEST_LOG=json"; fi ;;
+    discovery)
+      if [[ "$PROXY_KIND" != envoy ]]; then skip="needs PROXY_KIND=envoy"
+      elif [[ "$DISCOVERY" != eds ]]; then skip="DISCOVERY=static: the nodes are fixed in the config; set DISCOVERY=eds"; fi ;;
     rotation)
       if [[ "$TLS_MODE" == off ]]; then skip="TLS_MODE=off: no certificates to rotate (set TLS_MODE=upstream or both, on the TLS test bed)"
       elif [[ "$TLS_SECRETS" != sds ]]; then skip="TLS_SECRETS=static: Envoy reads certificate files once, at startup; rotation needs TLS_SECRETS=sds"; fi ;;

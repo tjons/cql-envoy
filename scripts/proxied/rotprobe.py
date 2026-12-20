@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Probes for the rotation scenario of scripts/proxied.sh (file-based SDS).
+"""Probes for the rotation and discovery scenarios of scripts/proxied.sh.
 Each call makes one observation, compares it with what the caller expects and
 appends one JSON line to --record: {"step", "what", "pass", "detail", "t_ms", ...}.
 Exit status 0 whatever the outcome (the scenario goes on; report.py judges),
@@ -22,6 +22,10 @@ Exit status 0 whatever the outcome (the scenario goes on; report.py judges),
       A new connection through the probe listener, behind which a test TLS server
       (openssl s_server -www) echoes the client certificate it was shown: the
       serial of the certificate Envoy presents upstream right now.
+  rotprobe.py hosts    --admin URL --cluster NAME [--present ADDR] [--absent ADDR]
+                       [--healthy ADDR] [--unhealthy ADDR] [--wait SECONDS]
+      The hosts of a cluster as Envoy has them (/clusters): waits until every
+      expectation holds and records how long that took. (The discovery scenario.)
   rotprobe.py note     --pass true|false --detail TEXT
       Records an observation the caller made itself.
 
@@ -202,6 +206,36 @@ def cmd_upstream(a):
     record(a, **{"pass": ok, "detail": detail, "client_serial": seen, "protocol": protocol, "error": err})
 
 
+def cluster_hosts(admin, cluster):
+    """{address: health flags} of one cluster, from /clusters."""
+    hosts = {}
+    for line in get(admin + "/clusters").splitlines():
+        m = re.match(rf"{re.escape(cluster)}::([0-9a-fA-F.:\[\]]+):\d+::health_flags::(\S+)", line)
+        if m:
+            hosts[m.group(1)] = m.group(2)
+    return hosts
+
+
+def cmd_hosts(a):
+    start, hosts, ok, err = time.time(), {}, False, ""
+    while True:
+        try:
+            hosts = cluster_hosts(a.admin, a.cluster)
+            ok = (all(x in hosts for x in a.present) and not any(x in hosts for x in a.absent)
+                  and all(hosts.get(x) == "healthy" for x in a.healthy)
+                  and all(x in hosts and hosts[x] != "healthy" for x in a.unhealthy))
+            err = ""
+        except (OSError, ValueError) as e:
+            err = f"{type(e).__name__}: {e}"
+        if ok or time.time() - start >= a.wait:
+            break
+        time.sleep(0.02)
+    ms = int((time.time() - start) * 1000)
+    record(a, **{"pass": ok, "waited_ms": ms, "hosts": hosts,
+                 "detail": f"hosts {hosts}; " + (f"as expected after {ms} ms" if ok else f"NOT as expected after {ms} ms")
+                 + (f"; {err}" if err else "")})
+
+
 def cmd_note(a):
     record(a, **{"pass": a.passed == "true", "detail": a.detail})
 
@@ -244,6 +278,13 @@ def main():
     p = common(sub.add_parser("upstream"), net=True)
     p.add_argument("--expect-serial", required=True)
     p.set_defaults(fn=cmd_upstream)
+    p = common(sub.add_parser("hosts"))
+    p.add_argument("--admin", required=True)
+    p.add_argument("--cluster", required=True)
+    for opt in ("--present", "--absent", "--healthy", "--unhealthy"):
+        p.add_argument(opt, action="append", default=[])
+    p.add_argument("--wait", type=float, default=0)
+    p.set_defaults(fn=cmd_hosts)
     p = common(sub.add_parser("note"))
     p.add_argument("--pass", dest="passed", choices=["true", "false"], required=True)
     p.add_argument("--detail", default="")

@@ -317,10 +317,10 @@ class StateLogger(HostStateListener):
         evt(f"down {host.endpoint}")
 
     def on_add(self, host):
-        pass
+        evt(f"added {host.endpoint}")
 
     def on_remove(self, host):
-        pass
+        evt(f"removed {host.endpoint}")
 
 
 def failover(cluster, session):
@@ -329,6 +329,7 @@ def failover(cluster, session):
     meanwhile). Lines are "EVT <epoch ms> <kind> ...":
       ready hosts=<n>                   session connected
       down <addr> / up <addr>           the driver's view of a host changed
+      removed <addr> / added <addr>     a host left or entered the driver's host list
       err <ms> <error>                  a request failed after <ms>
       tick ok=<n> err=<n> max_ms=<x>    once a second
       first <addr>                      <addr> answered a request, its first or the first in over a second

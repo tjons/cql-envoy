@@ -414,6 +414,16 @@ public final class Workload {
     public void onDown(Node node) {
       evt("down " + node.getEndPoint());
     }
+
+    @Override
+    public void onAdd(Node node) {
+      evt("added " + node.getEndPoint());
+    }
+
+    @Override
+    public void onRemove(Node node) {
+      evt("removed " + node.getEndPoint());
+    }
   };
 
   /**

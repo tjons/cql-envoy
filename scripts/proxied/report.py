@@ -11,6 +11,8 @@ each reads <run>/<scenario>/ and writes result.json and result.txt there.
   report.py failover    --run DIR
   report.py tls         --run DIR
   report.py rotation    --run DIR
+  report.py requestlog  --run DIR
+  report.py discovery   --run DIR
   report.py skip        --run DIR --scenario S --reason TEXT
   report.py summary     --run DIR                 merge into summary.json / summary.txt
 
@@ -403,7 +405,13 @@ def cmd_stats(a):
     d = os.path.join(run, "stats")
     s0, s1, s2 = (load_stats(os.path.join(d, f"stats-{i}.json")) for i in (0, 1, 2))
     ck = Checks()
-    prefixes = ["contact"] + [f"node{i}" for i in range(1, len(cfg["nodes"]) + 1)]
+    endpoints = ["contact"] + [f"node{i}" for i in range(1, len(cfg["nodes"]) + 1)]
+    if cfg.get("discovery") == "eds":
+        # One listener, one filter, one stat prefix: every probe counts there.
+        prefixes, probes_of, tcp_of = ["cassandra"], {"cassandra": endpoints}, {"cassandra": "cql"}
+    else:
+        prefixes, probes_of, tcp_of = endpoints, {e: [e] for e in endpoints}, {e: f"cql_{e}" for e in endpoints}
+    main = prefixes[0]
 
     def delta(new, old, name):
         return new.get(name, 0) - old.get(name, 0)
@@ -414,12 +422,26 @@ def cmd_stats(a):
     # 1. The fixed probe conversation: every counter is known exactly.
     exact = []
     for prefix in prefixes:
-        path = os.path.join(d, f"probe-{prefix}.json")
-        if not os.path.exists(path):
-            ck.add(f"{prefix}: probe ran", False, "no probe output")
+        probe = None
+        for name in probes_of[prefix]:
+            path = os.path.join(d, f"probe-{name}.json")
+            if not os.path.exists(path):
+                ck.add(f"{name}: probe ran", False, "no probe output")
+                continue
+            with open(path) as f:
+                one = json.load(f)
+            if probe is None:
+                probe = one
+                continue
+            probe["ok"] = probe["ok"] and one["ok"]
+            probe["failures"] += one["failures"]
+            for key in ("connections", "protocol_v4_connections", "auth_success", "auth_failure"):
+                probe[key] += one[key]
+            for key in ("requests", "responses", "errors"):
+                for k, v in one[key].items():
+                    probe[key][k] = probe[key].get(k, 0) + v
+        if probe is None:
             continue
-        with open(path) as f:
-            probe = json.load(f)
         ck.add(f"{prefix}: probe conversation went as scripted", probe["ok"], "; ".join(probe["failures"]))
         want = {"cx_total": probe["connections"], "protocol_v4": probe["protocol_v4_connections"],
                 "auth_success": probe["auth_success"], "auth_failure": probe["auth_failure"],
@@ -440,7 +462,7 @@ def cmd_stats(a):
         for name in ("decoder_error", "decoder_error_request", "decoder_error_response"):
             ck.add(f"cql.{prefix}.{name} is 0", g(name) == 0, f"is {g(name)}")
         ck.add(f"cql.{prefix}.cx_active is 0 once every client has gone", g("cx_active") == 0, f"is {g('cx_active')}")
-        tcp = s2.get(f"tcp.cql_{prefix}.downstream_cx_total")
+        tcp = s2.get(f"tcp.{tcp_of[prefix]}.downstream_cx_total")
         ck.add(f"cql.{prefix}.cx_total equals tcp_proxy's downstream_cx_total", g("cx_total") == tcp,
                f"{g('cx_total')} against {tcp}")
         ck.add(f"cql.{prefix}.request_total is the sum of the request_<opcode> counters",
@@ -466,7 +488,7 @@ def cmd_stats(a):
 
     # 3. The driver workloads, which all used the contact port.
     cases = load_cases(d)
-    dd = lambda name: delta(s2, s1, f"cql.contact.{name}")  # noqa: E731
+    dd = lambda name: delta(s2, s1, f"cql.{main}.{name}")  # noqa: E731
     full = [c for c in cases if c["case"] != "badcreds"]
     bad = [c for c in cases if c["case"] == "badcreds"]
     for c in cases:
@@ -495,15 +517,44 @@ def cmd_stats(a):
     else:
         ck.add("driver workloads were run", False, "cases.tsv is empty")
 
-    contact = {k[len("cql.contact."):]: v - s1.get(k, 0) for k, v in s2.items() if k.startswith("cql.contact.")}
+    contact = {k[len(f"cql.{main}."):]: v - s1.get(k, 0) for k, v in s2.items() if k.startswith(f"cql.{main}.")}
+    # 4. /stats/prometheus against the monitoring assets (observability/tools/check-metrics.py).
+    metrics = dict(ran=False)
+    rc_text = read_text(os.path.join(d, "check-metrics.rc")).strip()
+    prom = read_text(os.path.join(d, "stats.prom"))
+    if rc_text:
+        out = read_text(os.path.join(d, "check-metrics.txt"))
+        fails = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("FAIL")]
+        warns = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("WARN")]
+        metrics = dict(ran=True, rc=int(rc_text), fail=fails, warn=warns, output_tail=out.strip().splitlines()[-3:])
+        ck.add("check-metrics.py: every metric the dashboards, rules and alerts refer to is in /stats/prometheus",
+               rc_text == "0", f"exit {rc_text}, {len(fails)} FAIL and {len(warns)} WARN lines; first: "
+               + "; ".join((fails or warns)[:3])[:400])
+    else:
+        ck.add("check-metrics.py ran on /stats/prometheus", False, "no result (observability/tools/check-metrics.py or "
+               "the scrape is missing)", warn=True)
+    if prom and cfg.get("stats_config", "on") == "on":
+        tagged = len(re.findall(r'^envoy_cql_[a-z0-9_]+\{[^}]*cql_stat_prefix="', prom, re.M))
+        untagged = len(re.findall(rf'^envoy_cql_({"|".join(prefixes)})_', prom, re.M))
+        metrics.update(series_with_cql_stat_prefix=tagged, series_with_prefix_in_name=untagged)
+        ck.add("the stats tag rule is applied: cql metrics carry cql_stat_prefix and no prefix in their name",
+               tagged > 0 and untagged == 0, f"{tagged} series with the label, {untagged} with the prefix in the name")
+        ck.add("the latency histograms have the microsecond buckets",
+               bool(re.search(r'^envoy_cql_request_time_bucket\{[^}]*le="2500"', prom, re.M)),
+               "no envoy_cql_request_time_bucket{le=\"2500\"}")
     lines = [f"cql_proxy counters against the workloads ({len(ck.items)} checks, "
              f"{len([c for c in ck.items if not c['ok'] and not c['warn']])} failed, "
              f"{len([c for c in ck.items if not c['ok'] and c['warn']])} warnings).",
              "  probe: a fixed v4 conversation on every listener, compared counter by counter",
              f"  drivers on the contact port: {json.dumps({k: v for k, v in sorted(contact.items()) if v})}"]
+    if metrics.get("ran"):
+        lines.append(f"  check-metrics.py on /stats/prometheus: exit {metrics['rc']}, {len(metrics['fail'])} FAIL, "
+                     f"{len(metrics['warn'])} WARN (stats/check-metrics.txt)")
+        lines += [f"    {ln[:200]}" for ln in (metrics["fail"] + metrics["warn"])[:8]]
     problems = ck.lines(only_problems=True)
     lines += problems if problems else ["  every check holds"]
-    finish(run, "stats", dict(status=ck.status(), checks=ck.items, probe_exact=exact, driver_delta_contact=contact),
+    finish(run, "stats", dict(status=ck.status(), checks=ck.items, probe_exact=exact, driver_delta_contact=contact,
+                              check_metrics=metrics),
            "\n".join(lines))
 
 
@@ -624,9 +675,9 @@ def cmd_bench(a):
         except (OSError, ValueError, struct.error, zlib.error, IndexError) as e:
             notes.append(f"{r['log']}: no usable HDR log ({e}); percentiles are the 0.1 ms figures of the summary")
         cpu = (int(r["cpu_after_usec"]) - int(r["cpu_before_usec"])) / 1e6 if r["cpu_before_usec"] else None
-        row["proxy_cpu_s"] = cpu if r["path"] == "proxied" else None
+        row["proxy_cpu_s"] = cpu if r["path"] != "direct" else None
         if cpu and row["partitions"]:
-            row["ops_per_proxy_cpu_s"] = row["partitions"] / cpu if r["path"] == "proxied" else None
+            row["ops_per_proxy_cpu_s"] = row["partitions"] / cpu if r["path"] != "direct" else None
         if row["rc"] != 0 or row["op_rate"] is None:
             notes.append(f"{r['log']}: cassandra-stress failed (exit {row['rc']})")
         elif row["errors"]:
@@ -672,6 +723,33 @@ def cmd_bench(a):
                                                          if p["proxy_cpu_s"])
         summary[op] = s
 
+    # The optional third leg: the same proxy with the per-request log on, against the proxied leg.
+    log_cost = {}
+    for op in sorted({r["op"] for r in rows}):
+        pairs = []
+        for rep in sorted({r["rep"] for r in rows}):
+            pr = [r for r in rows if (r["rep"], r["op"], r["path"]) == (rep, op, "proxied") and r["op_rate"]]
+            lg = [r for r in rows if (r["rep"], r["op"], r["path"]) == (rep, op, "proxied-log") and r["op_rate"]]
+            if pr and lg:
+                pairs.append((pr[0], lg[0]))
+        if not pairs:
+            continue
+        c = dict(reps=len(pairs))
+        for q in ("p50", "p99"):
+            added = [lg[q] - pr[q] for pr, lg in pairs]
+            c[q] = dict(proxied=statistics.median(pr[q] for pr, _ in pairs), with_log=statistics.median(lg[q] for _, lg in pairs),
+                        added_median=statistics.median(added), added_min=min(added), added_max=max(added))
+        p_rate = statistics.median(pr["op_rate"] for pr, _ in pairs)
+        l_rate = statistics.median(lg["op_rate"] for _, lg in pairs)
+        c["throughput"] = dict(proxied=p_rate, with_log=l_rate, change_pct=(l_rate / p_rate - 1) * 100)
+        cpus = [(pr["proxy_cpu_s"], pr["partitions"], lg["proxy_cpu_s"], lg["partitions"]) for pr, lg in pairs
+                if pr["proxy_cpu_s"] and lg["proxy_cpu_s"] and pr["partitions"] and lg["partitions"]]
+        if cpus:
+            c["proxy_cpu_us_per_request"] = dict(proxied=statistics.median(a_ / b_ * 1e6 for a_, b_, _, _ in cpus),
+                                                 with_log=statistics.median(c_ / d_ * 1e6 for _, _, c_, d_ in cpus))
+        log_cost[op] = c
+    log_lines = read_text(os.path.join(d, "logleg", "request-log-lines.txt")).strip()
+
     failed_runs = [r for r in rows if r["rc"] != 0 or r["op_rate"] is None]
     if not summary or failed_runs:
         status = "fail"
@@ -705,6 +783,20 @@ def cmd_bench(a):
         if "proxy_cpu_s" in s:
             lines.append(f"    proxy CPU: {s['proxy_cpu_s']:.2f} s per run, {s['ops_per_proxy_cpu_s']:,.0f} requests "
                          "per proxy CPU-second")
+    if log_cost:
+        lines += ["", f"  Per-request access log (third leg, a second Envoy at {cfg.get('bench_log_target')} that writes one JSON line "
+                      f"per request; {log_lines or '?'} lines written), against the proxied leg:"]
+        for op, c in log_cost.items():
+            lines.append(f"  {op}: {c['reps']} pairs")
+            for q in ("p50", "p99"):
+                v = c[q]
+                lines.append(f"    {q}: proxied {v['proxied']:.3f} ms, with the log {v['with_log']:.3f} ms, added "
+                             f"{v['added_median']:+.3f} ms (range {v['added_min']:+.3f} to {v['added_max']:+.3f})")
+            t = c["throughput"]
+            lines.append(f"    throughput: proxied {t['proxied']:,.0f} op/s, with the log {t['with_log']:,.0f} op/s ({t['change_pct']:+.1f}%)")
+            if "proxy_cpu_us_per_request" in c:
+                u = c["proxy_cpu_us_per_request"]
+                lines.append(f"    proxy CPU per request: {u['proxied']:.1f} us without the log, {u['with_log']:.1f} us with it")
     lines += [""] + [f"  note: {n}" for n in notes] + [BENCH_CAVEATS]
     text = "\n".join(lines)
 
@@ -724,7 +816,7 @@ def cmd_bench(a):
         text += f"\nsaved {a.results_file}"
     for r in rows:
         r.pop("block", None)
-    finish(run, "bench", dict(status=status, budget_ms=budget, summary=summary, runs=rows, notes=notes,
+    finish(run, "bench", dict(status=status, budget_ms=budget, summary=summary, request_log_cost=log_cost, runs=rows, notes=notes,
                               results_file=a.results_file), text)
 
 
@@ -869,8 +961,46 @@ def cmd_failover(a):
                   if m and m.group(2) == "status" and victim_ip + ":" in m.group(3)]
         down_evt = next((t for t, text in server if text.startswith("DOWN") and t >= kill), None)
         up_evt = next((t for t, text in server if text.startswith("UP") and t >= started), None)
-        announced[(r["mode"], r["rep"])] = dict(down_ms=down_evt - kill if down_evt else None,
-                                                up_ms=up_evt - ready if up_evt else None)
+        info = dict(down_ms=down_evt - kill if down_evt else None, up_ms=up_evt - ready if up_evt else None)
+        announced[(r["mode"], r["rep"])] = info
+        # The same registration through the proxy (a surviving node's address): the proxy's own
+        # event comes first when node events are on, and Cassandra's later one should not follow.
+        target_ip = r["target"].rsplit(":", 1)[0]
+        ptext = read_text(os.path.join(d, f"events-proxy-{r['mode']}-rep{r['rep']}.log"))
+        if ptext:
+            pev = [(int(m.group(1)), m.group(3)) for m in (EVT.search(line) for line in ptext.splitlines())
+                   if m and m.group(2) == "status" and (victim_ip + ":" in m.group(3) or target_ip + ":" in m.group(3))]
+            pdown = [t for t, text in pev if text.startswith("DOWN") and kill <= t < started]
+            pup = [t for t, text in pev if text.startswith("UP") and t >= started]
+            try:
+                st0 = load_stats(os.path.join(d, f"stats-{r['mode']}-rep{r['rep']}-0.json"))
+                st1 = load_stats(os.path.join(d, f"stats-{r['mode']}-rep{r['rep']}-1.json"))
+            except (OSError, ValueError):
+                st0, st1 = {}, {}
+            counters = {}
+            for name in ("topology_events_synthesized", "topology_events_suppressed", "topology_events_synthesized_redundant",
+                         "node_down", "node_up", "topology_events_rewritten"):
+                counters[name] = (sum(v for k, v in st1.items() if re.match(rf"cql\.[^.]+\.{name}$", k))
+                                  - sum(v for k, v in st0.items() if re.match(rf"cql\.[^.]+\.{name}$", k)))
+            info.update(through_proxy=True, registered="registered" in ptext,
+                        proxy_down_ms=pdown[0] - kill if pdown else None, proxy_down_events=len(pdown),
+                        proxy_up_ms=pup[0] - ready if pup else None, proxy_up_events=len(pup),
+                        proxy_event_addresses=sorted({text.split()[-1] for _, text in pev}), counters=counters)
+        # What a client got that connected to the victim's address (scripts/proxied/deadprobe.py).
+        probe = []
+        for line in read_text(os.path.join(d, f"deadprobe-{r['mode']}-rep{r['rep']}.log")).splitlines():
+            m = re.match(r"EVT (\d+) connect (\w+) (\d+) ?(.*)$", line)
+            if m:
+                probe.append((int(m.group(1)), m.group(2), int(m.group(3)), m.group(4)))
+        if probe:
+            down = [x for x in probe if kill + 50 <= x[0] < started]
+            early = [x for x in down if x[0] < kill + 1000]
+            late = [x for x in down if x[0] >= kill + 2000]
+            info["connects_first_second"] = count_by(early, lambda x: x[1])
+            info["connects_after_two_seconds"] = count_by(late, lambda x: x[1])
+            info["connect_ms_first_second"] = max((x[2] for x in early), default=None)
+            info["connect_ms_after_two_seconds"] = max((x[2] for x in late), default=None)
+            info["connect_first_reply_after_start_ms"] = next((x[0] - ready for x in probe if x[0] >= started and x[1] == "reply"), None)
         # The killed node as the driver names it: its own address, or the proxy endpoint that
         # was the contact point (drivers keep the contact address for the node behind it).
         victim_names = {r["target"], r["victim"]}
@@ -882,6 +1012,20 @@ def cmd_failover(a):
             events = [(int(m.group(1)), m.group(2), m.group(3)) for m in
                       (EVT.search(line) for line in read_text(os.path.join(d, log)).splitlines()) if m]
             row = dict(driver=driver, mode=r["mode"], rep=int(r["rep"]), log=log, target=r["target"])
+            # The driver's own words about the dead node, where its log is printed (gocql with
+            # --driver-log): which error its connections got.
+            said = []
+            for line in read_text(os.path.join(d, log)).splitlines():
+                if re.match(r"(ERR|WRN|INF) gocql: ", line) and re.search(
+                        r"reset by peer|EOF|refused|timeout|no route|broken pipe|unable to dial|Marking|removing|Adding", line, re.I):
+                    said.append(re.sub(r"\s+", " ", line)[:220])
+            row["driver_log"] = said[:6]
+            row["driver_log_reset"] = len([x for x in said if "reset by peer" in x])
+            row["driver_log_eof"] = len([x for x in said if re.search(r"\bEOF\b", x)])
+            removed = [(t, text) for t, kind, text in events if kind == "removed" and t >= kill]
+            added = [(t, text) for t, kind, text in events if kind == "added" and t >= kill]
+            row["hosts_removed_after_kill"] = [f"+{t - kill} ms {text}" for t, text in removed[:4]]
+            row["hosts_added_after_kill"] = [f"+{t - kill} ms {text}" for t, text in added[:4]]
             # The Node driver prints "(down)" after a host it could not reach at connect time.
             row["hosts_down_at_start"] = read_text(os.path.join(d, log)).split("EVT", 1)[0].count("(down)")
             if not [e for e in events if e[1] == "ready"]:
@@ -990,6 +1134,16 @@ def cmd_failover(a):
                      f"{show(comp['detect_ms_proxied'])} ({comp['detect_ms_verdict']})")
         lines.append(f"      signal, direct: {'; '.join(sig['direct']) or 'not observed'}")
         lines.append(f"      signal, proxied: {'; '.join(sig['proxied']) or 'not observed'}")
+        for r in [x for x in rows if x["driver"] == driver]:
+            if r.get("first_errors"):
+                lines.append(f"      {r['mode']}: first failed request: {r['first_errors'][0]}")
+            if r.get("driver_log"):
+                lines.append(f"      {r['mode']}: the driver's log names a reset {r['driver_log_reset']} time(s) and an end of "
+                             f"file {r['driver_log_eof']} time(s); first lines:")
+                lines += [f"        {x}" for x in r["driver_log"][:3]]
+            if r.get("hosts_removed_after_kill") or r.get("hosts_added_after_kill"):
+                lines.append(f"      {r['mode']}: host list: removed {r['hosts_removed_after_kill'] or 'nothing'}, "
+                             f"added {r['hosts_added_after_kill'] or 'nothing'}")
         lines.append(f"    marked it up after its CQL port answered: direct {show(comp['recover_ms_direct'])}, proxied "
                      f"{show(comp['recover_ms_proxied'])} ({comp['recover_ms_verdict']})")
         lines.append(f"    first request answered by it after its CQL port answered: direct "
@@ -1000,6 +1154,33 @@ def cmd_failover(a):
                      + (f"{ev['down_ms']:,} ms after the kill" if ev["down_ms"] is not None else "not seen") + ", UP "
                      + (f"{ev['up_ms']:,} ms after the CQL port answered" if ev["up_ms"] is not None else "not seen")
                      + " (as sent to a client registered on a surviving node)")
+        if ev.get("through_proxy"):
+            c = ev["counters"]
+            lines.append(f"    the same registration through the proxy: DOWN "
+                         + (f"{ev['proxy_down_ms']:,} ms after the kill" if ev["proxy_down_ms"] is not None else "not seen")
+                         + f" ({ev['proxy_down_events']} DOWN event(s) while the node was down), UP "
+                         + (f"{ev['proxy_up_ms']:,} ms after the CQL port answered" if ev["proxy_up_ms"] is not None else "not seen")
+                         + f" ({ev['proxy_up_events']}); named as {ev['proxy_event_addresses']}")
+            lines.append(f"    cql_proxy counters over the round: events sent by the proxy {c['topology_events_synthesized']}, "
+                         f"Cassandra's suppressed {c['topology_events_suppressed']}, node_down {c['node_down']}, node_up {c['node_up']}")
+            if cfg.get("cql_filter") == "on" and cfg.get("node_events", "on") == "on" and cfg.get("topology_mode") == "mirrored":
+                if ev["proxy_down_ms"] is None or (ev["down_ms"] is not None and ev["proxy_down_ms"] > ev["down_ms"] - 1000):
+                    problems.append(f"{mode} round {rep_}: with node events on, the proxy's DOWN should reach a registered "
+                                    f"client well before Cassandra's ({ev['proxy_down_ms']} ms against {ev['down_ms']} ms)")
+                if ev["proxy_down_events"] > 1:
+                    problems.append(f"{mode} round {rep_}: {ev['proxy_down_events']} DOWN events reached the client: "
+                                    "Cassandra's later one was not suppressed")
+        if "connects_first_second" in ev:
+            lines.append(f"    a connect to {('the node' if mode == 'direct' else 'its proxy address')} while it was down: first second "
+                         f"{ev['connects_first_second']} (slowest {ev['connect_ms_first_second']} ms), after two seconds "
+                         f"{ev['connects_after_two_seconds']} (slowest {ev['connect_ms_after_two_seconds']} ms); answered again "
+                         + (f"{ev['connect_first_reply_after_start_ms']:,} ms after the CQL port did"
+                            if ev.get("connect_first_reply_after_start_ms") is not None else "never"))
+            if mode == "proxied" and cfg.get("cql_filter") == "on" and cfg.get("reset_on_dead", "on") == "on":
+                bad = {k: v for k, v in ev["connects_after_two_seconds"].items() if k not in ("reset", "refused")}
+                if bad or not ev["connects_after_two_seconds"]:
+                    problems.append(f"{mode} round {rep_}: with reset_until_upstream_responds a connect to a dead node's "
+                                    f"address must be reset; got {ev['connects_after_two_seconds']}")
     if not rounds:
         problems.append("no round was run")
     reps = cfg.get("failover_reps", "1")
@@ -1022,8 +1203,15 @@ def cmd_failover(a):
                                                                     for f in ("detect_ms", "recover_ms", "stopped_sending_ms", "resume_ms"))]
     if differs:
         lines.append(f"  outside the tolerance (not a failure of the scenario by itself): {differs}")
+    gq = next((c for c in comparisons if c["driver"] == "gocql"), None)
+    if gq:
+        lines.insert(0, f"  HEADLINE gocql marked the node down after {show(gq['detect_ms_proxied'])} through the proxy "
+                        f"(direct {show(gq['detect_ms_direct'])}); about 20 s is Cassandra's own event, 0.1 to 0.3 s is the "
+                        f"target with node events and resets on. Settings: node events {cfg.get('node_events')}, reset on dead "
+                        f"{cfg.get('reset_on_dead')}, health check {cfg.get('health_check')}, cql_proxy {cfg.get('cql_filter')}.")
     text = head + "\n" + "\n".join(lines + [f"  FAIL {p}" for p in problems])
     finish(run, "failover", dict(status="fail" if problems else "pass", rounds=rounds, drivers=rows,
+                                 server_events={f"{m}-rep{r_}": v for (m, r_), v in announced.items()},
                                  comparison=comparisons, outside_tolerance=differs, problems=problems), text)
 
 
@@ -1464,6 +1652,318 @@ def cmd_rotation(a):
                                  live_after_ms=live, steps=steps, drivers=rows, checks=ck.items), "\n".join(lines))
 
 
+# ---- requestlog -----------------------------------------------------------------------------------
+
+REQUEST_LOG_KEYS = {"log", "listener", "local", "start", "opcode", "stream", "version", "role", "keyspace", "consistency",
+                    "outcome", "response", "result", "error_code", "error", "request_bytes", "response_bytes", "duration_us",
+                    "upstream_us", "prepared_id", "rewritten", "driver", "driver_version", "compression", "node", "client",
+                    "client_port", "peer_uri_san", "upstream"}
+OUTCOMES = {"response", "local_reply", "superseded", "connection_closed", "event", "proxy_event"}
+# What cqlprobe.py provokes, by the family name it reports.
+PROBE_ERROR_CODES = {"syntax": 0x2000, "unauthorized": 0x2100, "invalid": 0x2200, "bad_credentials": 0x0100}
+
+
+def error_code_of(entry):
+    try:
+        return int(str(entry.get("error_code")), 16)
+    except (TypeError, ValueError):
+        return None
+
+
+def cmd_requestlog(a):
+    run, cfg = a.run, load_run(a.run)
+    d = os.path.join(run, "requestlog")
+    ck = Checks()
+    raw = read_text(os.path.join(d, "requests.log"))
+    entries, bad_lines = [], 0
+    for line in raw.splitlines():
+        try:
+            e = json.loads(line)
+        except ValueError:
+            bad_lines += 1
+            continue
+        e["start_ms"] = iso_ms(str(e.get("start", "")))
+        entries.append(e)
+    opts = cfg.get("requestlog_options", "")
+    selective = "errors_only=on" in opts or not re.search(r"min_duration=( |$)", opts) or not re.search(r"sample=[01]$", opts)
+    both, mirrored = cfg.get("tls_mode") == "both", cfg.get("topology_mode") == "mirrored"
+    rw, ro = cfg["rw_role"], cfg["ro_role"]
+    host_ip = cfg.get("host_ip", "")
+    want_san = next(iter(cfg.get("client_spiffe", {}).values()), "") if both else None
+
+    ck.add("the request log has entries and every line is JSON", bool(entries) and not bad_lines,
+           f"{len(entries)} entries, {bad_lines} lines that are not JSON")
+    extra = sorted({k for e in entries for k in e} - REQUEST_LOG_KEYS - {"start_ms"})
+    ck.add("entries have the configured keys and no others", not extra, f"unexpected keys {extra}")
+    outcomes = count_by(entries, lambda e: str(e.get("outcome")))
+    ck.add("every outcome is one the filter documents", set(outcomes) <= OUTCOMES, f"{outcomes}")
+    requests = [e for e in entries if e.get("opcode") != "EVENT"]
+    events = [e for e in entries if e.get("opcode") == "EVENT"]
+    ck.add("events are logged as event or proxy_event, requests never are",
+           all(e.get("outcome") in ("event", "proxy_event") for e in events)
+           and not [e for e in requests if e.get("outcome") in ("event", "proxy_event")],
+           f"{len(events)} EVENT entries {count_by(events, lambda e: str(e.get('outcome')))}")
+
+    def sane(e):
+        du, uu = e.get("duration_us"), e.get("upstream_us")
+        if e.get("outcome") != "response":
+            return True
+        return isinstance(du, int) and 0 < du < 30_000_000 and isinstance(uu, int) and 0 <= uu <= du
+    odd = [e for e in requests if not sane(e)]
+    ck.add("answered requests have a duration, and an upstream duration that is not longer", not odd,
+           f"{len(odd)} of {len(requests)}; first: " + json.dumps({k: odd[0].get(k) for k in ("opcode", "duration_us", "upstream_us", "outcome")}) if odd else "")
+    small = [e for e in requests if not isinstance(e.get("request_bytes"), int) or e["request_bytes"] < 9]
+    ck.add("every request has a size of at least a frame header", not small, f"{len(small)} without")
+    if both:
+        wrong = [e for e in entries if e.get("peer_uri_san") != want_san]
+        ck.add(f"every entry carries the client certificate's SPIFFE ID next to the role ({want_san})", not wrong,
+               f"{len(wrong)} entries with {sorted({str(e.get('peer_uri_san')) for e in wrong})[:3]}")
+    # Nothing a format must not be able to print: passwords, statement text, bound values, tags.
+    probes = read_tsv(os.path.join(d, "probes.tsv"))
+    secrets = [f"{rw}_pw", f"{ro}_pw", "definitely-wrong", "proxied_probe", "line_items", "no_such_table", "SELEC 1",
+               "INSERT INTO", "SELECT ", "ada@example.com", "sku-"] + [p["tag"] for p in probes]
+    leaked = [x for x in secrets if x in raw]
+    ck.add("no line holds a password, statement text, a bound value or a literal of a statement", not leaked,
+           f"found {leaked}")
+
+    # 1. The scripted conversation, entry by entry.
+    probe_rows = []
+    for p in probes:
+        try:
+            with open(os.path.join(d, f"probe-{p['name']}.json")) as f:
+                probe = json.load(f)
+        except (OSError, ValueError):
+            ck.add(f"{p['name']}: probe ran", False, "no probe output")
+            continue
+        label = f"probe on {p['name']} ({p['target']})"
+        ck.add(f"{label}: went as scripted", probe["ok"], "; ".join(probe["failures"]))
+        mine = [e for e in requests if e.get("local") == p["target"] and e.get("client") == host_ip
+                and int(p["start_ms"]) - 100 <= e["start_ms"] <= int(p["end_ms"]) + 100]
+        got = count_by(mine, lambda e: str(e.get("opcode")).lower())
+        want = {k: v for k, v in sorted(probe["requests"].items()) if v}
+        row = dict(name=p["name"], entries=len(mine), opcodes=got, selective=selective)
+        probe_rows.append(row)
+        if selective:
+            if "errors_only=on" in opts:
+                ck.add(f"{label}: with errors_only every entry is a failed request",
+                       all(e.get("error_code") or e.get("outcome") != "response" for e in mine), f"{len(mine)} entries")
+            continue
+        ck.add(f"{label}: one entry per request, by opcode", got == want, f"logged {got}, sent {want}")
+        ck.add(f"{label}: all protocol v4, all answered", all(e.get("version") == 4 and e.get("outcome") == "response" for e in mine),
+               f"versions {count_by(mine, lambda e: str(e.get('version')))}, outcomes {count_by(mine, lambda e: str(e.get('outcome')))}")
+        codes = count_by([e for e in mine if e.get("error_code")], lambda e: error_code_of(e))
+        want_codes = {PROBE_ERROR_CODES[k]: v for k, v in probe["errors"].items() if k in PROBE_ERROR_CODES}
+        ck.add(f"{label}: the deliberate failures have their CQL error codes",
+               codes == dict(sorted(want_codes.items())),
+               f"logged { {hex(k) if k is not None else k: v for k, v in codes.items()} }, "
+               f"provoked { {hex(k): v for k, v in sorted(want_codes.items())} } ({probe['errors']})")
+        # Per connection: no role before AUTH_SUCCESS, the connection's role after, none at all
+        # on the connection whose password was wrong.
+        by_conn = {}
+        for e in mine:
+            by_conn.setdefault(e.get("client_port"), []).append(e)
+        early, late, refused, roles = [], [], [], set()
+        for conn in by_conn.values():
+            failed_login = any(error_code_of(e) == 0x0100 for e in conn)
+            for e in conn:
+                op = str(e.get("opcode"))
+                if failed_login:
+                    refused.append(e.get("role"))
+                elif op in ("OPTIONS", "STARTUP"):
+                    early.append(e.get("role"))
+                elif op != "AUTH_RESPONSE":
+                    late.append(e.get("role"))
+                    roles.add(e.get("role"))
+        ck.add(f"{label}: no role on OPTIONS and STARTUP, before AUTH_SUCCESS", early and not [x for x in early if x],
+               f"{count_by(early, lambda x: str(x))}")
+        ck.add(f"{label}: every request after AUTH_SUCCESS carries the connection's role", roles == {rw, ro},
+               f"roles {sorted(map(str, roles))}, want {sorted([rw, ro])}")
+        ck.add(f"{label}: the connection with the wrong password never gets a role", refused and not [x for x in refused if x],
+               f"{count_by(refused, lambda x: str(x))}")
+        denied = [e for e in mine if error_code_of(e) == 0x2100]
+        ck.add(f"{label}: the refused write is logged under {ro}", len(denied) == 1 and denied[0].get("role") == ro,
+               f"{[(e.get('role'), e.get('error')) for e in denied]}")
+        cons = count_by([e for e in mine if e.get("opcode") in ("QUERY", "EXECUTE")], lambda e: str(e.get("consistency")))
+        ck.add(f"{label}: QUERY and EXECUTE carry LOCAL_QUORUM", set(cons) == {"LOCAL_QUORUM"}, f"{cons}")
+        ids = {e.get("prepared_id") for e in mine if e.get("opcode") in ("PREPARE", "EXECUTE")}
+        ck.add(f"{label}: PREPARE and both EXECUTEs carry one prepared id", len(ids) == 1 and None not in ids, f"{sorted(map(str, ids))}")
+        if mirrored:
+            ck.add(f"{label}: the read of system.local is marked rewritten", any(e.get("rewritten") in (True, "true") for e in mine),
+                   f"{count_by(mine, lambda e: str(e.get('rewritten')))}")
+            ck.add(f"{label}: entries name the node of the connection", all(e.get("node") for e in mine if e.get("role")),
+                   f"{count_by(mine, lambda e: str(e.get('node')))}")
+        # The connection lines of tcp_proxy with the filter's metadata.
+        conns = [c for c in load_json_lines(os.path.join(d, "access.log")) if c.get("local") == p["target"]
+                 and c.get("client") == host_ip and int(p["start_ms"]) - 100 <= iso_ms(str(c.get("start", ""))) <= int(p["end_ms"]) + 100]
+        total = sum(int(c.get("requests") or 0) for c in conns)
+        failed = sum(int(c.get("requests_failed") or 0) for c in conns)
+        ck.add(f"{label}: the connection lines add up to the requests sent and failed",
+               total == sum(probe["requests"].values()) and failed == sum(probe["errors"].values()),
+               f"{len(conns)} connections, requests {total} (sent {sum(probe['requests'].values())}), failed {failed} "
+               f"(provoked {sum(probe['errors'].values())}); roles {count_by(conns, lambda c: str(c.get('role')))}")
+        row.update(error_codes={hex(k) if k is not None else "none": v for k, v in codes.items()},
+                   connection_roles=count_by(conns, lambda c: str(c.get("role"))))
+    if not probes:
+        ck.add("the scripted probes were run", False, "probes.tsv is empty")
+
+    # 2. The driver workloads.
+    driver_rows = []
+    for c in load_cases(d):
+        ip = cfg["driver_ips"].get(c["driver"], "")
+        mine = [e for e in requests if e.get("client") == ip and c["start_ms"] - 100 <= e["start_ms"] <= c["end_ms"] + 100]
+        label = f"{c['driver']} {c['case']}"
+        names = count_by(mine, lambda e: f"{e.get('driver')} / {e.get('driver_version')}")
+        row = dict(driver=c["driver"], case=c["case"], entries=len(mine), driver_names=names,
+                   opcodes=count_by(mine, lambda e: str(e.get("opcode"))), roles=count_by(mine, lambda e: str(e.get("role"))),
+                   consistency=count_by(mine, lambda e: str(e.get("consistency"))),
+                   errors=count_by([e for e in mine if e.get("error")], lambda e: str(e.get("error"))),
+                   outcomes=count_by(mine, lambda e: str(e.get("outcome"))),
+                   rewritten=len([e for e in mine if e.get("rewritten") in (True, "true")]))
+        driver_rows.append(row)
+        ck.add(f"{label}: workload passed and its requests are in the log", c["rc"] == 0 and bool(mine), f"exit {c['rc']}, {len(mine)} entries")
+        if not mine or selective:
+            continue
+        named = [n for n in names if not n.startswith("None")]
+        ck.add(f"{label}: entries after STARTUP name the driver and its version", len(named) == 1, f"{names}")
+        if c["case"] == "badcreds":
+            ck.add(f"{label}: the wrong password is logged as Bad_credentials, without a role",
+                   any(error_code_of(e) == 0x0100 for e in mine) and not [e for e in mine if e.get("role")],
+                   f"errors {row['errors']}, roles {row['roles']}")
+            continue
+        roles = {e.get("role") for e in mine if e.get("role")}
+        ck.add(f"{label}: roles are the two the workload logs in as", roles == {rw, ro}, f"{row['roles']}")
+        denied = [e for e in mine if error_code_of(e) == 0x2100]
+        ck.add(f"{label}: the refused write is logged as Unauthorized under {ro}", denied and {e.get("role") for e in denied} == {ro},
+               f"{len(denied)} entries, roles {sorted({str(e.get('role')) for e in denied})}")
+        ck.add(f"{label}: the syntax error is logged with its code", any(error_code_of(e) == 0x2000 for e in mine), f"{row['errors']}")
+        ck.add(f"{label}: protocol version as asked", {e.get("version") for e in mine if e.get("role")} == {int(c["proto"])},
+               f"{count_by(mine, lambda e: str(e.get('version')))}")
+        ck.add(f"{label}: LOCAL_QUORUM appears among the consistency levels", "LOCAL_QUORUM" in row["consistency"], f"{row['consistency']}")
+        if mirrored:
+            ck.add(f"{label}: topology reads are marked rewritten", row["rewritten"] > 0, f"{row['rewritten']} entries")
+
+    lines = [f"cql_proxy's per-request access log against what was sent ({cfg.get('requestlog_options')}); "
+             f"{len(entries)} entries, {len(events)} of them events {count_by(events, lambda e: str(e.get('outcome')))}.",
+             f"{len(ck.items) - len([c for c in ck.items if not c['ok']])} of {len(ck.items)} checks hold. Outcomes: {outcomes}."]
+    if selective:
+        lines.append("  access_log_options select requests, so counts are not compared with what was sent.")
+    for r in probe_rows:
+        lines.append(f"  probe {r['name']:<8} {r['entries']:>3} entries {r['opcodes']}; errors {r.get('error_codes', '')}; "
+                     f"connection roles {r.get('connection_roles', '')}")
+    for r in driver_rows:
+        lines.append(f"  {r['driver']:<7} {r['case']:<9} {r['entries']:>5} entries; driver {r['driver_names']}; roles {r['roles']}; "
+                     f"errors {r['errors']}; rewritten {r['rewritten']}")
+    problems = ck.lines(only_problems=True)
+    lines += problems if problems else ["  every check holds"]
+    finish(run, "requestlog", dict(status=ck.status(), entries=len(entries), outcomes=outcomes, probes=probe_rows,
+                                   drivers=driver_rows, checks=ck.items), "\n".join(lines))
+
+
+def load_json_lines(path):
+    out = []
+    for line in read_text(path).splitlines():
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            pass
+    return out
+
+
+# ---- discovery ------------------------------------------------------------------------------------
+
+def cmd_discovery(a):
+    run, cfg = a.run, load_run(a.run)
+    d = os.path.join(run, "discovery")
+    ck = Checks()
+    steps = load_json_lines(os.path.join(d, "steps.jsonl"))
+    marks = {m["mark"]: int(m["ms"]) for m in read_tsv(os.path.join(d, "marks.tsv"))}
+    filter_on = cfg.get("cql_filter") == "on" and cfg.get("topology_mode") == "mirrored"
+    node_addr, node_ep = cfg.get("discovery_node_address", ""), cfg.get("discovery_node_endpoint", "")
+    for st in steps:
+        ck.add(f"{st['step']}: {st['what']}", st.get("pass"), st.get("detail", ""))
+    for w in ("baseline", "remove", "add", "unhealthy", "healthy", "invalid", "restored"):
+        ck.add(f"step {w} was run", w in [st["step"] for st in steps])
+    envoy_ms = {st["step"]: st["waited_ms"] for st in steps if st.get("waited_ms") is not None and "hosts" in st}
+
+    def node_events(path):
+        """[(ms, kind, change)] of events about the node, by its own or its advertised address."""
+        out = []
+        for line in read_text(path).splitlines():
+            m = EVT.search(line)
+            if m and m.group(2) in ("status", "topology") and (node_addr + ":" in m.group(3) or node_ep in m.group(3)):
+                out.append((int(m.group(1)), m.group(2), m.group(3).split()[0]))
+        return out
+    proxy_events, cassandra_events = node_events(os.path.join(d, "events-proxy.log")), node_events(os.path.join(d, "events-cassandra.log"))
+    # What each step should make a client see, as (the proxy's event, the driver's own event kinds).
+    expect = {"remove": ("REMOVED_NODE", ("removed", "down")), "add": ("NEW_NODE", ("added", "up")),
+              "unhealthy": ("DOWN", ("down",)), "healthy": ("UP", ("up",))}
+    order = ["remove", "add", "unhealthy", "healthy", "invalid"]
+    proxy_seen = {}
+    for i, step in enumerate(order[:-1]):
+        b, e = marks.get(step), marks.get(order[i + 1])
+        if not b or not e:
+            continue
+        hit = next((t for t, _, change in proxy_events if b <= t < e and change == expect[step][0]), None)
+        proxy_seen[step] = hit - b if hit else None
+        ck.add(f"{step}: a client registered through the proxy gets {expect[step][0]} for the node",
+               hit is not None, f"events about the node in that time: {[(t - b, c) for t, _, c in proxy_events if b <= t < e]}",
+               warn=not filter_on)
+    ck.add("Cassandra itself announced nothing about the node (nothing happened to it)", not cassandra_events,
+           f"{[(k, c) for _, k, c in cassandra_events]}", warn=True)
+
+    rows = []
+    for driver in cfg["drivers"].split():
+        text = read_text(os.path.join(d, f"steady-{driver}.log"))
+        events = [(int(m.group(1)), m.group(2), m.group(3)) for m in (EVT.search(ln) for ln in text.splitlines()) if m]
+        row = dict(driver=driver, steps={})
+        rows.append(row)
+        if not ck.add(f"{driver}: the steady workload connected", bool([x for x in events if x[1] == "ready"])):
+            continue
+        t0, t1 = marks.get("remove", 0), marks.get("end", 0)
+        errs = [x for x in events if x[1] == "err" and t0 <= x[0] <= t1]
+        row["errors"] = len(errs)
+        row["first_errors"] = [x[2][:140] for x in errs[:2]]
+        for i, step in enumerate(order[:-1]):
+            b, e = marks.get(step), marks.get(order[i + 1])
+            if not b or not e:
+                continue
+            mine = [(t, kind, text_) for t, kind, text_ in events if b <= t < e and kind in ("removed", "added", "down", "up")
+                    and (node_ep.rsplit(":", 1)[0] in text_ or node_addr in text_)]
+            first = next(((t, kind) for t, kind, _ in mine if kind in expect[step][1]), None)
+            how = None
+            if first and proxy_seen.get(step) is not None:
+                how = "with the proxy's event" if abs((first[0] - b) - proxy_seen[step]) <= 1500 else (
+                    "before it" if first[0] - b < proxy_seen[step] else "later (its own refresh or reconnection)")
+            row["steps"][step] = dict(after_ms=first[0] - b if first else None, event=first[1] if first else None, how=how,
+                                      all=[f"+{t - b} {kind}" for t, kind, _ in mine][:6])
+            ck.add(f"{driver}: {step}: the driver's host list or host state follows ({' or '.join(expect[step][1])})",
+                   first is not None, f"its events about the node in that time: {row['steps'][step]['all']}", warn=not filter_on)
+        ck.add(f"{driver}: requests kept being answered throughout",
+               bool([x for x in events if x[1] == "tick" and t0 <= x[0] <= t1 and re.match(r"ok=[1-9]", x[2])]),
+               f"{len(errs)} failed requests; first: {row['first_errors']}")
+
+    lines = [f"Endpoints from a watched file (DISCOVERY=eds), node {cfg.get('discovery_node')} ({node_addr}, advertised at {node_ep}); "
+             f"cql_proxy {cfg.get('cql_filter')}, topology {cfg.get('topology_mode')}, TLS {cfg.get('tls_mode')}.",
+             f"{len(ck.items) - len([c for c in ck.items if not c['ok']])} of {len(ck.items)} checks hold. "
+             f"Envoy's cluster followed the renamed file after: {envoy_ms} ms. The proxy's event reached a registered client after: {proxy_seen} ms."]
+    if not filter_on:
+        lines.append("  Without cql_proxy in mirrored mode nothing tells the drivers: they see the nodes' own addresses, and a node "
+                     "taken out of Envoy's cluster is still in Cassandra's. The driver checks are warnings in this run.")
+    for r in rows:
+        lines.append(f"  {r['driver']:<7} failed requests {r.get('errors')}: " + "; ".join(
+            f"{k}: {v['event'] or 'nothing'} after {v['after_ms']} ms ({v['how'] or 'n/a'})" for k, v in r["steps"].items()))
+    current = None
+    for st in steps:
+        if st["step"] != current:
+            current = st["step"]
+            lines.append(f"  {current}")
+        lines.append(f"    {'ok  ' if st.get('pass') else 'FAIL'} {st['what']}: {str(st.get('detail', ''))[:240]}")
+    problems = ck.lines(only_problems=True)
+    lines += ["  problems and warnings:"] + problems if problems else ["  every check holds"]
+    finish(run, "discovery", dict(status=ck.status(), marks=marks, envoy_followed_ms=envoy_ms, proxy_event_ms=proxy_seen,
+                                  steps=steps, drivers=rows, checks=ck.items), "\n".join(lines))
+
+
 # ---- init, skip, summary --------------------------------------------------------------------------
 
 def cmd_init(a):
@@ -1524,7 +2024,7 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name, fn in (("passthrough", cmd_passthrough), ("audit", cmd_audit), ("stats", cmd_stats),
                      ("mirrored", cmd_mirrored), ("failover", cmd_failover), ("tls", cmd_tls),
-                     ("rotation", cmd_rotation),
+                     ("rotation", cmd_rotation), ("requestlog", cmd_requestlog), ("discovery", cmd_discovery),
                      ("summary", cmd_summary)):
         p = sub.add_parser(name)
         p.add_argument("--run", required=True)

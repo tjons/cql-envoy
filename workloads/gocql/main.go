@@ -29,17 +29,18 @@ import (
 )
 
 var (
-	hosts    = flag.String("hosts", "172.30.42.11", "comma-separated contact points")
-	proto    = flag.Int("proto", 4, "native protocol version (0 = negotiate)")
-	compress = flag.String("compress", "none", "none | snappy | lz4")
-	user     = flag.String("user", "app_rw", "read-write role")
-	pass     = flag.String("pass", "app_rw_pw", "read-write role password")
-	roUser   = flag.String("ro-user", "app_ro", "read-only role (for the unauthorized step)")
-	roPass   = flag.String("ro-pass", "app_ro_pw", "read-only role password")
-	scenario = flag.String("scenario", "full", "full | badcreds | handshake | failover")
-	duration = flag.Int("duration", 600, "failover scenario: seconds to run")
-	interval = flag.Int("interval-ms", 20, "failover scenario: pause between requests")
-	verbose  = flag.Bool("v", false, "print query traces")
+	hosts     = flag.String("hosts", "172.30.42.11", "comma-separated contact points")
+	proto     = flag.Int("proto", 4, "native protocol version (0 = negotiate)")
+	compress  = flag.String("compress", "none", "none | snappy | lz4")
+	user      = flag.String("user", "app_rw", "read-write role")
+	pass      = flag.String("pass", "app_rw_pw", "read-write role password")
+	roUser    = flag.String("ro-user", "app_ro", "read-only role (for the unauthorized step)")
+	roPass    = flag.String("ro-pass", "app_ro_pw", "read-only role password")
+	scenario  = flag.String("scenario", "full", "full | badcreds | handshake | failover")
+	duration  = flag.Int("duration", 600, "failover scenario: seconds to run")
+	interval  = flag.Int("interval-ms", 20, "failover scenario: pause between requests")
+	verbose   = flag.Bool("v", false, "print query traces")
+	driverLog = flag.String("driver-log", "", "print the driver's own log from this level up: error | warn | info | debug (lines \"ERR gocql: ...\")")
 
 	// TLS: off unless -tls-ca is given. gocql verifies the certificate chain
 	// always, and with -tls-verify-host also the name: -tls-server-name if set,
@@ -113,6 +114,21 @@ func newCluster(u, p string) *gocql.ClusterConfig {
 	c.PoolConfig.HostSelectionPolicy = gocql.TokenAwareHostPolicy(gocql.RoundRobinHostPolicy())
 	c.Authenticator = gocql.PasswordAuthenticator{Username: u, Password: p}
 	c.SslOpts = tlsOptions()
+	// The driver's log shows what it made of a dead node: which error its
+	// connections got (a reset, or an end of file) and when it gave up on a host.
+	switch *driverLog {
+	case "":
+	case "error":
+		c.Logger = gocql.NewLogger(gocql.LogLevelError)
+	case "warn":
+		c.Logger = gocql.NewLogger(gocql.LogLevelWarn)
+	case "info":
+		c.Logger = gocql.NewLogger(gocql.LogLevelInfo)
+	case "debug":
+		c.Logger = gocql.NewLogger(gocql.LogLevelDebug)
+	default:
+		log.Fatalf("unknown -driver-log %q", *driverLog)
+	}
 	switch *compress {
 	case "none":
 	case "snappy":
@@ -414,6 +430,7 @@ func (r *runner) unauthorized() {
 //
 //	ready hosts=<n>                   session connected
 //	down <addr> / up <addr>           the driver's view of a host changed
+//	removed <addr> / added <addr>     a host left or entered the driver's host list
 //	err <ms> <error>                  a request failed after <ms>
 //	tick ok=<n> err=<n> max_ms=<x>    once a second
 //	first <addr>                      <addr> answered a request, its first or the first in over a second
@@ -440,9 +457,13 @@ func failover() {
 			up[h.ConnectAddressAndPort()] = true
 		}
 		for time.Now().Before(end) {
+			present := map[string]bool{}
 			for _, h := range s.GetHosts() {
 				a, now := h.ConnectAddressAndPort(), h.IsUp()
-				if was, seen := up[a]; seen && was != now {
+				present[a] = true
+				if was, seen := up[a]; !seen {
+					evt("added %s", a)
+				} else if was != now {
 					if now {
 						evt("up %s", a)
 					} else {
@@ -450,6 +471,12 @@ func failover() {
 					}
 				}
 				up[a] = now
+			}
+			for a := range up {
+				if !present[a] {
+					evt("removed %s", a)
+					delete(up, a)
+				}
 			}
 			time.Sleep(25 * time.Millisecond)
 		}

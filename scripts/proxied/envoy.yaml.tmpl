@@ -3,7 +3,8 @@
 #
 # Sections start at a "#% <name>" line. "main" is emitted once; "listener" and
 # "cluster" once for the contact endpoint and once per node; "cql_filter"
-# inside a listener unless --cql-filter off; "topology" inside the cql_filter
+# inside a listener unless --cql-filter off (with "reset_on_dead" and
+# "request_log"); "topology" inside the cql_filter
 # when --topology-mode is not passthrough, with "topology_node" once per node;
 # "endpoint" once per upstream address. Placeholders are ${name}; ${{name}}
 # inserts another section, indented to the column of the placeholder.
@@ -12,11 +13,14 @@
 #   address (the default of mirrored mode): the contact address and one address
 #     per node, all on one port. Each listener binds its own address.
 #   port: one address; the contact port and one port per node.
+# --discovery eds replaces all of that by one listener on a wildcard address
+# and one EDS cluster ("cluster_eds", "topology_eds"); the node of a connection
+# then comes from the address the client connected to.
 # Either way a listener routes to one cluster: the contact listener to all
 # nodes, a node listener to its node. Which node a contact connection gets
 # (--contact-lb): source_ip, the same node for every connection from one client
-# address ("hash_policy", a MAGLEV cluster with "contact_health"), or
-# round_robin. Each listener carries its own tcp_proxy
+# address ("hash_policy", a MAGLEV cluster), or round_robin. Every cluster
+# has a fast TCP health check ("cluster_health") unless --health-check off. Each listener carries its own tcp_proxy
 # access log line per connection (read by the mirrored scenario), and the admin
 # listener is reachable from other containers.
 #
@@ -50,6 +54,7 @@ admin:
       address: ${admin_address}
       port_value: ${admin_port}
 
+${{stats_config}}
 static_resources:
   listeners:
   ${{listeners}}
@@ -63,8 +68,24 @@ node:
   id: ${node_id}
   cluster: ${node_cluster}
 
+#% stats_config
+# From observability/envoy/stats-config.yaml (--stats-config on). cql.<stat_prefix>.<name>
+# becomes <name> with the tag cql_stat_prefix, so that Prometheus sees
+# envoy_cql_request_total{cql_stat_prefix="contact"} and not one metric family
+# per listener; and buckets in microseconds for the filter's latency histograms.
+stats_config:
+  stats_tags:
+  - tag_name: cql_stat_prefix
+    regex: '^cql\.((.*?)\.)'
+  histogram_bucket_settings:
+  - match:
+      safe_regex:
+        regex: '^cql\..*_time$'
+    buckets: [50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000,
+              1000000, 2500000, 5000000, 10000000, 30000000]
+
 #% listener
-- name: cql_${name}
+- name: ${listener_name}
   address:
     socket_address:
       address: ${listen_address}
@@ -78,8 +99,8 @@ node:
     - name: envoy.filters.network.tcp_proxy
       typed_config:
         "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-        stat_prefix: cql_${name}
-        cluster: cassandra_${name}
+        stat_prefix: ${listener_name}
+        cluster: ${cluster_name}
         ${{hash_policy}}
         ${{upstream_connect}}
         access_log:
@@ -90,7 +111,7 @@ node:
             log_format:
               json_format:
                 start: "%START_TIME%"
-                listener: cql_${name}
+                listener: ${listener_name}
                 local: "%DOWNSTREAM_LOCAL_ADDRESS%"
                 client: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
                 client_port: "%DOWNSTREAM_REMOTE_PORT%"
@@ -109,6 +130,7 @@ node:
                 upstream_peer_uri_san: "%UPSTREAM_PEER_URI_SAN%"
                 upstream_tls_version: "%UPSTREAM_TLS_VERSION%"
                 upstream_failure: "%UPSTREAM_TRANSPORT_FAILURE_REASON%"
+                ${{connection_metadata}}
     ${{downstream_tls}}
 #% hash_policy
 # The contact address only (--contact-lb source_ip). A driver takes the contact
@@ -118,20 +140,60 @@ node:
 # client's address, on a consistent-hash cluster (below).
 hash_policy:
 - source_ip: {}
-#% contact_health
-# With a consistent hash a client keeps being sent to its node, also when the
-# node is dead. Only a host Envoy knows to be unhealthy leaves the hash table
-# (the client then moves to another node, and back when it returns). Never
-# fall back to "all hosts" when most are down (panic mode).
+#% cluster_eds
+# --discovery eds: every node is an endpoint of this one cluster, read from a
+# file that is replaced by rename (the directory is watched). A connection that
+# asks for a node (envoy.lb host_id, set by cql_proxy from the address the
+# client connected to) gets that node or nothing; one that asks for none (the
+# contact address) is balanced over all of them.
+- name: ${cluster_name}
+  type: EDS
+  connect_timeout: ${connect_timeout}
+  lb_policy: ${lb_policy}
+  eds_cluster_config:
+    eds_config:
+      resource_api_version: V3
+      path_config_source:
+        path: ${eds_path}
+        watched_directory: { path: ${eds_dir} }
+  # A node taken out of the endpoints file leaves the cluster at once. Without
+  # this, Envoy keeps a host that still passes its health check (flagged
+  # pending_dynamic_removal, not routed to, never removed while it answers).
+  ignore_health_on_host_removal: true
+  lb_subset_config:
+    fallback_policy: ANY_ENDPOINT
+    subset_selectors:
+    - keys: [host_id]
+      fallback_policy: NO_FALLBACK
+  ${{cluster_health}}
+  ${{cluster_stats}}
+  ${{upstream_tls}}
+#% cluster_stats
+# Per-host figures in /stats/prometheus (observability/envoy/stats-config.yaml).
+track_cluster_stats: { per_endpoint_stats: true }
+#% cluster_health
+# A TCP connect to every node every ${health_interval} (--health-check). Two failures
+# in a row take a node out: of the contact address's hash (a consistent hash
+# would otherwise keep sending a client to its dead node), and for cql_proxy,
+# which tells registered clients. One success brings it back.
 health_checks:
-- timeout: 1s
+- timeout: ${health_interval}
   interval: ${health_interval}
+  no_traffic_interval: ${health_interval}
   unhealthy_threshold: 2
   healthy_threshold: 1
-  no_traffic_interval: ${health_interval}
   tcp_health_check: {}
+${{close_on_unhealthy}}
 common_lb_config:
+  # Never fall back to "all hosts" when most are down: a connection for a node
+  # that is down is refused at once instead.
   healthy_panic_threshold: { value: 0 }
+  # A health change is acted on when it happens, not up to a second later.
+  update_merge_window: 0s
+#% close_on_unhealthy
+# Connections to a node that fails its health check are closed, also those
+# that would otherwise hang on a node that died without closing them.
+close_connections_on_host_health_failure: true
 #% upstream_connect
 # tcp_proxy otherwise connects to Cassandra as soon as a client connection is
 # accepted, while the client's TLS handshake is still running: a client that
@@ -151,6 +213,18 @@ transport_socket:
       # Any workload of the trust domain. Which identity may use which role is
       # not decided here (identity delegation is out of scope, PLAN 4.7).
       ${{validation}}
+#% connection_metadata
+# What cql_proxy learned about the connection (its dynamic metadata; set at
+# STARTUP, at AUTH_SUCCESS and when the connection closes). null if not known.
+role: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:role)%"
+keyspace: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:keyspace)%"
+driver: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:driver_name)%"
+driver_version: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:driver_version)%"
+version: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:protocol_version)%"
+compression: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:compression)%"
+node: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:node)%"
+requests: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:requests)%"
+requests_failed: "%DYNAMIC_METADATA(envoy.filters.network.cql_proxy:requests_failed)%"
 #% cql_filter
 - name: envoy.filters.network.cql_proxy
   typed_config:
@@ -158,35 +232,104 @@ transport_socket:
     stat_prefix: ${name}
     # Cassandra's native_transport_max_frame_size on the test bed is 16 MiB.
     max_frame_size: ${max_frame_size}
+    ${{reset_on_dead}}
+    ${{request_log}}
     ${{topology}}
+#% reset_on_dead
+# A client that is sent to a node that is down gets a TCP reset, as from a dead
+# node it connected to directly, not an orderly close in the middle of its
+# handshake (--reset-on-dead on). gocql gives up on a host at once after a
+# reset and retries for three seconds after an orderly close.
+reset_until_upstream_responds: true
+#% request_log
+# One JSON line per CQL request and per EVENT (--request-log json). Never the
+# text of a statement, a bound value or a password: the filter has no format
+# command for them.
+access_log:
+- name: envoy.access_loggers.file
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.access_loggers.file.v3.FileAccessLog
+    path: ${request_log}
+    log_format:
+      json_format:
+        log: cql_request
+        listener: ${name}
+        local: "%DOWNSTREAM_LOCAL_ADDRESS%"
+        start: "%CQL_START_TIME%"
+        opcode: "%CQL_OPCODE%"
+        stream: "%CQL_STREAM%"
+        version: "%CQL_PROTOCOL_VERSION%"
+        role: "%CQL_ROLE%"
+        keyspace: "%CQL_KEYSPACE%"
+        consistency: "%CQL_CONSISTENCY%"
+        outcome: "%CQL_OUTCOME%"
+        response: "%CQL_RESPONSE_OPCODE%"
+        result: "%CQL_RESULT_KIND%"
+        error_code: "%CQL_ERROR_CODE%"
+        error: "%CQL_ERROR_NAME%"
+        request_bytes: "%CQL_REQUEST_BYTES%"
+        response_bytes: "%CQL_RESPONSE_BYTES%"
+        duration_us: "%CQL_DURATION%"
+        upstream_us: "%CQL_UPSTREAM_DURATION%"
+        prepared_id: "%CQL_PREPARED_ID%"
+        rewritten: "%CQL_TOPOLOGY_REWRITTEN%"
+        driver: "%CQL_DRIVER_NAME%"
+        driver_version: "%CQL_DRIVER_VERSION%"
+        compression: "%CQL_COMPRESSION%"
+        node: "%CQL_NODE%"
+        client: "%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"
+        client_port: "%DOWNSTREAM_REMOTE_PORT%"
+        peer_uri_san: "%DOWNSTREAM_PEER_URI_SAN%"
+        upstream: "%UPSTREAM_HOST%"
+${{request_log_options}}
 #% topology
-# Port-per-node shape of cql_proxy.proto as of 2026-12-17 (Topology.static_nodes).
-# The proto has no per-node address yet: for the address layout pass a
-# replacement for this section and the next with --topology-template.
-# Values available: topology_mode, contact_address, contact_port; and per node
-# host_id, address and port (where clients reach it), native_address and
-# native_port (the node itself), index.
+# cql_proxy.proto as of f4e12f9: the contact endpoint, and per node its host id,
+# the address and port clients are told (address-per-node, or one address with
+# a port per node) and the node's own address. --topology-template replaces
+# this section and the next. Values available: topology_mode, contact_address,
+# contact_port, topology_options (a block, see below); and per node host_id,
+# address, port, native_address, native_port, index.
 topology:
   mode: ${topology_mode}
-  vip_address: "${contact_address}"
+  contact_address: "${contact_address}"
   contact_port: ${contact_port}
+  # cluster: the cluster with every node; its host health makes the filter send
+  # STATUS_CHANGE and TOPOLOGY_CHANGE events itself (--node-events). And the
+  # address modes, when they are not left to the driver name.
+  ${{topology_options}}
   static_nodes:
     nodes:
     ${{topology_nodes}}
 #% topology_node
 - host_id: ${host_id}
+  address: "${address}"
   port: ${port}
   native_address: "${native_address}"
   native_port: ${native_port}
+#% topology_eds
+# --discovery eds: the nodes are the endpoints of the cluster, read from their
+# envoy.lb metadata (host_id, advertised_address), and the filter asks the load
+# balancer for the node whose address the client connected to.
+topology:
+  mode: ${topology_mode}
+  contact_address: "${contact_address}"
+  contact_port: ${contact_port}
+  cluster: ${cluster_name}
+  endpoint_metadata:
+    metadata_namespace: envoy.lb
+  route_by_local_address: true
+  require_address_per_node: true
+  ${{topology_options}}
 #% cluster
-- name: cassandra_${name}
+- name: ${cluster_name}
   type: STATIC
-  connect_timeout: 5s
+  connect_timeout: ${connect_timeout}
   lb_policy: ${lb_policy}
-  ${{contact_health}}
+  ${{cluster_health}}
+  ${{cluster_stats}}
   ${{upstream_tls}}
   load_assignment:
-    cluster_name: cassandra_${name}
+    cluster_name: ${cluster_name}
     endpoints:
     - lb_endpoints:
       ${{endpoints}}

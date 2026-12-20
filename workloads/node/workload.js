@@ -336,6 +336,8 @@ function evt(msg) { log(`EVT ${Date.now()} ${msg}`); }
 async function failover(c) {
   c.on('hostDown', h => evt(`down ${h.address}`));
   c.on('hostUp', h => evt(`up ${h.address}`));
+  c.on('hostAdd', h => evt(`added ${h.address}`));
+  c.on('hostRemove', h => evt(`removed ${h.address}`));
   evt(`ready hosts=${c.hosts.length}`);
   const end = Date.now() + args.duration * 1000;
   let ok = 0, errs = 0, maxMs = 0, i = 0, nextTick = Date.now() + 1000;
