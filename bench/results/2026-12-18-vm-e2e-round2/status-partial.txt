@@ -1,0 +1,14 @@
+19:01:16 waiting for /srv/envoy-build/persist/logs/bench-latest/status
+19:35:37 START plain-up
+19:37:33 END   plain-up rc=0 secs=116
+19:37:33 START plain-init
+19:37:34 END   plain-init rc=0 secs=1
+19:37:34 START mirrored-sticky
+19:49:34 END   mirrored-sticky rc=1 secs=720
+19:49:34 START mirrored-roundrobin
+19:50:39 END   mirrored-roundrobin rc=1 secs=65
+19:50:40 START failover-sticky
+19:56:45 END   failover-sticky rc=0 secs=365
+19:56:45 START gen-certs
+19:56:46 END   gen-certs rc=0 secs=1
+19:56:46 START tls-up
