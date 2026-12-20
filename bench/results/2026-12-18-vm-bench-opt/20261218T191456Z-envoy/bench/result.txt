@@ -1,0 +1,33 @@
+[bench] FAIL
+cassandra-stress direct against proxied, 5 repetitions interleaved, 200000 ops, 32 threads, scope node.
+Proxy: Envoy (cql_proxy + tcp_proxy).
+Budget (PLAN 6.1): added p50 <= 0.2 ms, added p99 <= 1.0 ms.
+
+  read: 5 pairs
+    p50: direct 1.821 ms, proxied 2.165 ms, added +0.292 ms (median of pairs; range +0.258 to +0.354); direct runs differ by 0.168 ms; budget 0.2 ms: over
+    p99: direct 7.430 ms, proxied 8.024 ms, added +0.623 ms (median of pairs; range +0.270 to +0.938); direct runs differ by 1.286 ms; budget 1.0 ms: within
+    throughput: direct 14,069 op/s, proxied 12,586 op/s (-10.5%)
+    proxy CPU: 10.49 s per run, 19,074 requests per proxy CPU-second
+  write: 5 pairs
+    p50: direct 1.773 ms, proxied 2.003 ms, added +0.223 ms (median of pairs; range +0.197 to +0.333); direct runs differ by 0.056 ms; budget 0.2 ms: over
+    p99: direct 9.142 ms, proxied 9.085 ms, added -0.139 ms (median of pairs; range -1.090 to +0.532); direct runs differ by 0.647 ms; budget 1.0 ms: within
+    throughput: direct 13,377 op/s, proxied 12,469 op/s (-6.8%)
+    proxy CPU: 9.60 s per run, 20,826 requests per proxy CPU-second
+
+What makes these numbers soft:
+- One host runs the three Cassandra nodes, the cassandra-stress JVM and the proxy. They compete for
+  the same CPUs, so the proxy's cost shows up partly as less CPU for the others, and a busy
+  neighbour (a compaction, a GC, the client itself) moves p99 by more than the budget.
+- The load is closed-loop (a fixed number of client threads). Added latency lowers the request
+  rate, so direct and proxied latencies are measured at different throughputs.
+- cassandra-stress uses the Java driver 3.x and protocol v4: v5 segments, and the drivers the
+  project targets, are not what is measured.
+- The client, the proxy and the nodes share one Docker bridge: no real network, so the added hop
+  is two more veth crossings and nothing else. Real deployments add a real hop.
+- Latencies are dominated by Cassandra on small heaps (768M). Few repetitions; the first one also
+  warms Cassandra up. "direct runs differ by" above is the noise floor.
+- 'node' scope pins the client to one coordinator (whitelist) so that every request crosses the
+  proxy even without topology rewriting; it is not a measure of cluster throughput.
+- Proxy CPU is the cgroup CPU time of the proxy container over the run, including its idle work.
+  Throughput per core is requests divided by those CPU seconds, not a saturation measurement.
+saved /home/build/cql-e2e/bench/results/2026-12-18-proxied-envoy.txt

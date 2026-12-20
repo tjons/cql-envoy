@@ -1,0 +1,84 @@
+# request bytes=12601 frames=41
+> v4 s=     0 STARTUP        f=-   len=    242 CLIENT_ID=fad99a76-2818-4fd6-9236-a82abe6737b1 CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v4 s=     0 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v4 s=     0 QUERY          f=-   len=     44 cl=ONE q="SELECT cluster_name FROM system.local"
+> v4 s=     0 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+> v4 s=     0 QUERY          f=-   len=     47 cl=LOCAL_QUORUM q="DROP TABLE IF EXISTS users"
+> v4 s=     0 QUERY          f=-   len=     84 cl=LOCAL_QUORUM q="CREATE TABLE users (id uuid PRIMARY KEY, name text, email text)"
+> v4 s=     0 PREPARE        f=-   len=     87 q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)"
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 QUERY          f=-   len=    153 cl=LOCAL_QUORUM q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES ('initech', 22222222-2222-2222-2222-222..."
+> v4 s=     0 PREPARE        f=-   len=     28 q="INSERT INTO users JSON ?"
+> v4 s=     0 PREPARE        f=-   len=     83 q="UPDATE line_items SET qty = ? WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v4 s=     0 PREPARE        f=-   len=     76 q="DELETE FROM line_items WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v4 s=     0 PREPARE        f=-   len=     78 q="SELECT line, sku, qty FROM line_items WHERE tenant_id = ? AND order_id = ?"
+> v4 s=     0 QUERY          f=-   len=    125 cl=LOCAL_QUORUM q="SELECT line, sku, qty FROM line_items WHERE tenant_id = ? AND order_id = ?"
+> v4 s=     0 PREPARE        f=-   len=     71 q="SELECT * FROM line_items WHERE tenant_id = ? AND order_id IN (?, ?)"
+> v4 s=     0 PREPARE        f=-   len=     58 q="SELECT * FROM line_items WHERE qty > ? ALLOW FILTERING"
+> v4 s=     0 EXECUTE        f=-   len=     45 id=127b8cbe20cb cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     73 q="SELECT * FROM line_items WHERE token(tenant_id, order_id) > ? LIMIT 5"
+> v4 s=     0 PREPARE        f=-   len=     39 q="SELECT * FROM users WHERE email = ?"
+> v4 s=     0 PREPARE        f=-   len=     41 q="SELECT JSON * FROM users WHERE id = ?"
+> v4 s=     0 EXECUTE        f=-   len=     57 id=dbb43a11d7f8 cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     42 q="UPDATE users SET name = ? WHERE id = ?"
+> v4 s=     0 BATCH          f=-   len=   9476 type=UNLOGGED n=20 [pppppppppppppppppppp] cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     70 q="INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS"
+> v4 s=     0 PREPARE        f=-   len=     54 q="UPDATE users SET name = ? WHERE id = ? IF name = ?"
+> v4 s=     0 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 1 WHERE tenant_id = ? AND day = ?"
+> v4 s=     0 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 2 WHERE tenant_id = ? AND day = ?"
+> v4 s=     0 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 3 WHERE tenant_id = ? AND day = ?"
+> v4 s=     0 PREPARE        f=-   len=     63 q="SELECT hits FROM page_views WHERE tenant_id = ? AND day = ?"
+> v4 s=     0 PREPARE        f=-   len=     36 q="SELECT * FROM users WHERE id = ?"
+> v4 s=     0 EXECUTE        f=T   len=     57 id=1f449168b16a cl=LOCAL_QUORUM
+> v4 s=     0 QUERY          f=-   len=     39 cl=LOCAL_QUORUM q="SELEC * FROM users"
+> v4 s=     0 QUERY          f=-   len=     31 cl=LOCAL_QUORUM q="USE system"
+> v4 s=     0 QUERY          f=-   len=     19 cl=ONE q="USE "system""
+> v4 s=     0 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+# response bytes=4418 frames=41
+< v4 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v4 s=     0 RESULT         f=-   len=     56 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed
+< v4 s=     0 RESULT         f=-   len=     36 Schema_change DROPPED TABLE testbed
+< v4 s=     0 RESULT         f=-   len=     36 Schema_change CREATED TABLE testbed
+< v4 s=     0 RESULT         f=W   len=    574 Prepared id=c3c18a4c8adb warnings=1
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=     68 Prepared id=0ba658976a4f
+< v4 s=     0 RESULT         f=-   len=    107 Prepared id=59cba07fb3ef
+< v4 s=     0 RESULT         f=-   len=    100 Prepared id=ff013dc0a4d5
+< v4 s=     0 RESULT         f=-   len=    135 Prepared id=ed15864f52b5
+< v4 s=     0 RESULT         f=-   len=    332 Rows cols=3 has_more_pages
+< v4 s=     0 RESULT         f=-   len=    172 Prepared id=81f4fe5b06d6
+< v4 s=     0 RESULT         f=-   len=    138 Prepared id=127b8cbe20cb
+< v4 s=     0 RESULT         f=-   len=    562 Rows cols=5
+< v4 s=     0 RESULT         f=-   len=    154 Prepared id=2e7b837cd06b
+< v4 s=     0 RESULT         f=-   len=    106 Prepared id=1458bf907e02
+< v4 s=     0 RESULT         f=-   len=     92 Prepared id=dbb43a11d7f8
+< v4 s=     0 RESULT         f=-   len=    109 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     74 Prepared id=01888851a14c
+< v4 s=     0 RESULT         f=W   len=    271 Void warnings=2
+< v4 s=     0 RESULT         f=-   len=     83 Prepared id=b007231d4140
+< v4 s=     0 RESULT         f=-   len=     82 Prepared id=8d4cb70ec906
+< v4 s=     0 RESULT         f=-   len=     85 Prepared id=4cf71d3885d1
+< v4 s=     0 RESULT         f=-   len=     85 Prepared id=b87baa0f5129
+< v4 s=     0 RESULT         f=-   len=     85 Prepared id=74a1ac46fb81
+< v4 s=     0 RESULT         f=-   len=    114 Prepared id=9c51f8314ca6
+< v4 s=     0 RESULT         f=-   len=    105 Prepared id=1f449168b16a
+< v4 s=     0 RESULT         f=T   len=     87 Rows cols=3 trace=810b6470f9cf11f18d010f53db1d9796
+< v4 s=     0 ERROR          f=-   len=     66 code=0x2000(Syntax_error) msg="line 1:0 no viable alternative at input 'SELEC' ([SELEC]...)"
+< v4 s=     0 RESULT         f=-   len=     12 Set_keyspace system
+< v4 s=     0 RESULT         f=-   len=     12 Set_keyspace system
+< v4 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed

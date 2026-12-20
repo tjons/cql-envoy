@@ -1,0 +1,110 @@
+{
+  "pcap": "capture.pcap",
+  "port": 9042,
+  "connections": [
+    {
+      "name": "conn00",
+      "client": "172.30.42.1:50054",
+      "server": "172.30.42.11:9042",
+      "request_bytes": 5196,
+      "response_bytes": 48968,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 83,
+      "response_frames": 90
+    },
+    {
+      "name": "conn01",
+      "client": "172.30.42.1:50068",
+      "server": "172.30.42.11:9042",
+      "request_bytes": 3865,
+      "response_bytes": 15160,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 54,
+      "response_frames": 54
+    },
+    {
+      "name": "conn02",
+      "client": "172.30.42.1:55894",
+      "server": "172.30.42.13:9042",
+      "request_bytes": 6883,
+      "response_bytes": 20300,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 81,
+      "response_frames": 81
+    },
+    {
+      "name": "conn03",
+      "client": "172.30.42.1:33254",
+      "server": "172.30.42.12:9042",
+      "request_bytes": 3912,
+      "response_bytes": 15414,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 52,
+      "response_frames": 52
+    },
+    {
+      "name": "conn04",
+      "client": "172.30.42.1:51022",
+      "server": "172.30.42.11:9042",
+      "request_bytes": 1911,
+      "response_bytes": 12224,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 25,
+      "response_frames": 25
+    },
+    {
+      "name": "conn05",
+      "client": "172.30.42.1:33156",
+      "server": "172.30.42.12:9042",
+      "request_bytes": 326,
+      "response_bytes": 380,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 6,
+      "response_frames": 6
+    },
+    {
+      "name": "conn06",
+      "client": "172.30.42.1:49904",
+      "server": "172.30.42.13:9042",
+      "request_bytes": 336,
+      "response_bytes": 757,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 6,
+      "response_frames": 6
+    },
+    {
+      "name": "conn07",
+      "client": "172.30.42.1:51034",
+      "server": "172.30.42.11:9042",
+      "request_bytes": 320,
+      "response_bytes": 744,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 6,
+      "response_frames": 6
+    }
+  ]
+}

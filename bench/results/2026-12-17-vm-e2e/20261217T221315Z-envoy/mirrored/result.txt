@@ -1,0 +1,23 @@
+[mirrored] FAIL
+Topology is rewritten (address layout): drivers connect to the per-node proxy endpoints.
+Contact-port problem (PLAN 4.4) observed for: ['gocql', 'python', 'java'].
+  gocql   full       hosts the driver believes it has: not printed by this workload
+          contact 172.30.42.50:9042: 4 connections -> nodes {'172.30.42.11:9042': 1, '172.30.42.12:9042': 2, '172.30.42.13:9042': 1}
+          node addresses: {'172.30.42.51:9042': 2, '172.30.42.52:9042': 1, '172.30.42.53:9042': 1}; logins through the proxy 8, around it 0 
+          this client's contact connections (two sessions, app_rw and app_ro, each a control connection and
+          a pool) reached different nodes, while a driver takes them all for the node its control connection reached (PLAN 4.4)
+  python  full       hosts the driver believes it has: ['172.30.42.50:9042', '172.30.42.51:9042', '172.30.42.53:9042']
+          contact 172.30.42.50:9042: 4 connections -> nodes {'172.30.42.11:9042': 1, '172.30.42.12:9042': 3}
+          node addresses: {'172.30.42.51:9042': 2, '172.30.42.52:9042': 0, '172.30.42.53:9042': 2}; logins through the proxy 8, around it 0 
+          this client's contact connections (two sessions, app_rw and app_ro, each a control connection and
+          a pool) reached different nodes, while a driver takes them all for the node its control connection reached (PLAN 4.4)
+  java    full       hosts the driver believes it has: ['172.30.42.50:9042', '172.30.42.51:9042', '172.30.42.52:9042']
+          contact 172.30.42.50:9042: 4 connections -> nodes {'172.30.42.11:9042': 1, '172.30.42.12:9042': 1, '172.30.42.13:9042': 2}
+          node addresses: {'172.30.42.51:9042': 1, '172.30.42.52:9042': 2, '172.30.42.53:9042': 1}; logins through the proxy 8, around it 0 
+          this client's contact connections (two sessions, app_rw and app_ro, each a control connection and
+          a pool) reached different nodes, while a driver takes them all for the node its control connection reached (PLAN 4.4)
+  node    full       hosts the driver believes it has: ['172.30.42.50:9042', '172.30.42.51:9042', '172.30.42.52:9042']
+          contact 172.30.42.50:9042: 2 connections -> nodes {'172.30.42.13:9042': 2}
+          node addresses: {'172.30.42.51:9042': 2, '172.30.42.52:9042': 2, '172.30.42.53:9042': 0}; logins through the proxy 6, around it 0 
+  FAIL python: no connection to node endpoint(s) ['172.30.42.52:9042']
+  FAIL node: no connection to node endpoint(s) ['172.30.42.53:9042']

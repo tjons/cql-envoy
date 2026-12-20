@@ -1,0 +1,20 @@
+[audit] PASS
+Roles and sources in Cassandra's audit log, proxy envoy at 172.30.42.50.
+21 cqlsh marker runs, 16 driver runs; 208 of 208 checks hold.
+  gocql   full           events  146: 146 from the proxy {'app_ro': 12, 'app_rw': 134}, 0 from the client's own address
+  gocql   login-ro       events    7: 7 from the proxy {'app_ro': 7}, 0 from the client's own address
+  gocql   login-super    events    7: 7 from the proxy {'cassandra': 7}, 0 from the client's own address
+  gocql   badcreds       events    1: 1 from the proxy {'null': 1}, 0 from the client's own address
+  python  full           events  169: 169 from the proxy {'app_ro': 11, 'app_rw': 158}, 0 from the client's own address
+  python  login-ro       events    7: 7 from the proxy {'app_ro': 7}, 0 from the client's own address
+  python  login-super    events    7: 7 from the proxy {'cassandra': 7}, 0 from the client's own address
+  python  badcreds       events    1: 1 from the proxy {'null': 1}, 0 from the client's own address
+  java    full           events  176: 176 from the proxy {'app_ro': 15, 'app_rw': 161}, 0 from the client's own address
+  java    login-ro       events    7: 7 from the proxy {'app_ro': 7}, 0 from the client's own address
+  java    login-super    events    7: 7 from the proxy {'cassandra': 7}, 0 from the client's own address
+  java    badcreds       events    1: 1 from the proxy {'null': 1}, 0 from the client's own address
+  node    full           events  169: 169 from the proxy {'app_ro': 14, 'app_rw': 155}, 0 from the client's own address
+  node    login-ro       events    6: 6 from the proxy {'app_ro': 6}, 0 from the client's own address
+  node    login-super    events    6: 6 from the proxy {'cassandra': 6}, 0 from the client's own address
+  node    badcreds       events    1: 1 from the proxy {'null': 1}, 0 from the client's own address
+  every check holds

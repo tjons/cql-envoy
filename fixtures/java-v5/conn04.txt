@@ -1,0 +1,46 @@
+# request bytes=1343 frames=20
+# note: switched to v5 segment framing after STARTUP (offset 260)
+# note: 6 segments (0 compressed), all CRCs valid
+> v5 s=     0 OPTIONS        f=-   len=      0
+> v5 s=     0 STARTUP        f=-   len=    242 CLIENT_ID=c40aea2a-51e2-43df-8820-8d3e68500436 CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v5 s=     0 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v5 s=     0 QUERY          f=-   len=     47 cl=ONE q="SELECT cluster_name FROM system.local"
+> v5 s=     0 REGISTER       f=-   len=     49 SCHEMA_CHANGE,STATUS_CHANGE,TOPOLOGY_CHANGE
+> v5 s=     0 QUERY          f=-   len=     36 cl=ONE q="SELECT * FROM system.local"
+> v5 s=     1 QUERY          f=-   len=     39 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=     0 QUERY          f=-   len=     67 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=     1 QUERY          f=-   len=     36 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=     0 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system_schema.keyspaces"
+> v5 s=     1 QUERY          f=-   len=     47 cl=ONE q="SELECT * FROM system_schema.types"
+> v5 s=     2 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system_schema.tables"
+> v5 s=     3 QUERY          f=-   len=     49 cl=ONE q="SELECT * FROM system_schema.columns"
+> v5 s=     4 QUERY          f=-   len=     49 cl=ONE q="SELECT * FROM system_schema.indexes"
+> v5 s=     5 QUERY          f=-   len=     47 cl=ONE q="SELECT * FROM system_schema.views"
+> v5 s=     6 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system_schema.functions"
+> v5 s=     7 QUERY          f=-   len=     52 cl=ONE q="SELECT * FROM system_schema.aggregates"
+> v5 s=     8 QUERY          f=-   len=     59 cl=ONE q="SELECT * FROM system_virtual_schema.keyspaces"
+> v5 s=     9 QUERY          f=-   len=     56 cl=ONE q="SELECT * FROM system_virtual_schema.tables"
+> v5 s=    10 QUERY          f=-   len=     57 cl=ONE q="SELECT * FROM system_virtual_schema.columns"
+# response bytes=117692 frames=20
+# note: switched to v5 segment framing after AUTHENTICATE (offset 169)
+# note: 13 segments (0 compressed), all CRCs valid
+< v5 s=     0 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     0 RESULT         f=-   len=     56 Rows cols=1
+< v5 s=     0 READY          f=-   len=      0
+< v5 s=     0 RESULT         f=-   len=   1084 Rows cols=20
+< v5 s=     1 RESULT         f=-   len=   1181 Rows cols=12
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     1 RESULT         f=-   len=   1089 Rows cols=9
+< v5 s=     8 RESULT         f=-   len=    108 Rows cols=1
+< v5 s=    10 RESULT         f=-   len=  47980 Rows cols=8
+< v5 s=     4 RESULT         f=-   len=    367 Rows cols=5
+< v5 s=     9 RESULT         f=-   len=   2796 Rows cols=3
+< v5 s=     1 RESULT         f=-   len=    102 Rows cols=4
+< v5 s=     0 RESULT         f=-   len=    799 Rows cols=3
+< v5 s=     6 RESULT         f=-   len=    175 Rows cols=8
+< v5 s=     5 RESULT         f=-   len=    575 Rows cols=28
+< v5 s=     3 RESULT         f=-   len=  32793 Rows cols=8
+< v5 s=     7 RESULT         f=-   len=    167 Rows cols=8
+< v5 s=     2 RESULT         f=-   len=  27886 Rows cols=25

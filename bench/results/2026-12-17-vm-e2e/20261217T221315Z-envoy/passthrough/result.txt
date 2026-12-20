@@ -1,0 +1,35 @@
+[passthrough] PASS
+31 of 31 cases behave the same direct and through the proxy (envoy, contact 172.30.42.50:9042).
+Compared: each step's ok/FAIL and the exit status. Without topology rewriting only the
+connections a driver makes to the contact address go through the proxy.
+  ok   gocql   v3            29 steps, 142 audit events from the proxy
+  ok   gocql   v4            29 steps, 143 audit events from the proxy
+  ok   gocql   v5            29 steps, 143 audit events from the proxy
+  ok   gocql   negotiate      1 steps, 8 audit events from the proxy
+  ok   gocql   v4-snappy     29 steps, 145 audit events from the proxy
+  ok   gocql   v4-lz4        29 steps, 143 audit events from the proxy
+  ok   gocql   v5-lz4        29 steps, 145 audit events from the proxy
+  ok   gocql   v4-badcreds    1 steps, 1 audit events from the proxy
+  ok   gocql   v5-badcreds    1 steps, 1 audit events from the proxy
+  ok   python  v3            39 steps, 171 audit events from the proxy
+  ok   python  v4            39 steps, 173 audit events from the proxy
+  ok   python  v5            39 steps, 173 audit events from the proxy
+  ok   python  negotiate      2 steps, 7 audit events from the proxy
+  ok   python  v4-snappy     39 steps, 173 audit events from the proxy
+  ok   python  v4-lz4        39 steps, 170 audit events from the proxy
+  ok   python  v5-lz4        39 steps, 171 audit events from the proxy
+  ok   python  v4-badcreds    1 steps, 1 audit events from the proxy
+  ok   python  v5-badcreds    1 steps, 1 audit events from the proxy
+  ok   java    v3            40 steps, 175 audit events from the proxy
+  ok   java    v4            40 steps, 175 audit events from the proxy
+  ok   java    v5            41 steps, 176 audit events from the proxy
+  ok   java    negotiate      2 steps, 7 audit events from the proxy
+  ok   java    v4-snappy     40 steps, 175 audit events from the proxy
+  ok   java    v4-lz4        40 steps, 175 audit events from the proxy
+  ok   java    v5-lz4        41 steps, 176 audit events from the proxy
+  ok   java    v4-badcreds    1 steps, 1 audit events from the proxy
+  ok   java    v5-badcreds    1 steps, 1 audit events from the proxy
+  ok   node    v3            39 steps, 168 audit events from the proxy
+  ok   node    v4            39 steps, 168 audit events from the proxy
+  ok   node    negotiate      2 steps, 6 audit events from the proxy
+  ok   node    v4-badcreds    1 steps, 1 audit events from the proxy

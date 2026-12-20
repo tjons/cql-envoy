@@ -1,0 +1,367 @@
+# Alerts for cql_proxy and the Envoy that runs it. They need cql-proxy.rules.yml loaded and
+# expect job="cql-envoy" (prometheus/scrape-config.yml). Severities follow the two the rest of
+# the monitoring uses: critical (clients are failing now) and warning (look at it today).
+#
+# `for: 0m` is used with increase(...[10m]) on counters that should never move: the alert
+# fires on the first evaluation that sees the counter move and stays up for the length of the
+# window after the last increment.
+#
+# The Envoy cluster and listener alerts take every cluster and listener of the job to belong
+# to Cassandra. If the same Envoy serves other things, add an envoy_cluster_name matcher.
+groups:
+- name: cql_proxy_availability
+  rules:
+  - alert: CqlProxyDown
+    expr: up{job="cql-envoy"} == 0
+    for: 2m
+    labels: { severity: critical }
+    annotations:
+      summary: "Envoy {{ $labels.instance }} cannot be scraped"
+      description: "The admin endpoint did not answer for 2 minutes. Clients of the CQL proxy on this instance are probably failing."
+
+  # The scrape works but no cql_proxy series arrive: the filter is not in the listener
+  # configuration, or the stats_tags rule of envoy/stats-config.yaml is missing, in which case
+  # the series are called envoy_cql_<stat_prefix>_... and nothing else here can see them.
+  - alert: CqlProxyStatsMissing
+    expr: up{job="cql-envoy"} == 1 unless on (job, instance) envoy_cql_cx_total{job="cql-envoy"}
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "Envoy {{ $labels.instance }} is up but exposes no cql_proxy statistics"
+      description: "Check that the listeners carry envoy.filters.network.cql_proxy and that the bootstrap has the cql_stat_prefix tag rule (observability/envoy/stats-config.yaml)."
+
+- name: cql_proxy_protocol
+  rules:
+  # A stream from a Cassandra node that the filter could not decode. The connection is closed
+  # each time. Nodes do not send garbage, so this is a decoder bug or a protocol feature the
+  # filter does not know. Any occurrence is worth a page.
+  - alert: CqlDecoderErrorFromServer
+    expr: sum by (job, instance, cql_stat_prefix) (increase(envoy_cql_decoder_error_response{job="cql-envoy"}[10m])) > 0
+    for: 0m
+    labels: { severity: critical }
+    annotations:
+      summary: "cql_proxy {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} could not decode a server stream"
+      description: "{{ $value | printf \"%.0f\" }} connections were closed in 10 minutes because the response stream could not be decoded. Run Envoy with debug logging for the filter to see the frame."
+
+  # The same for the stream from a client. A port scanner, a TLS client on a plaintext listener
+  # or a protocol version below 3 all count once each, so a few are noise; more than 10 in 15
+  # minutes is a client that keeps retrying something the proxy refuses.
+  - alert: CqlDecoderErrorFromClients
+    expr: sum by (job, instance, cql_stat_prefix) (increase(envoy_cql_decoder_error_request{job="cql-envoy"}[15m])) > 10
+    for: 5m
+    labels: { severity: warning }
+    annotations:
+      summary: "cql_proxy {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} is closing client connections it cannot decode"
+      description: "{{ $value | printf \"%.0f\" }} in 15 minutes. Look for a client that is not speaking CQL v3 to v5 to this port, a frame larger than max_frame_size, or TLS on a plaintext listener."
+
+  # Requests beyond max_tracked_requests in flight on one connection are forwarded but get no
+  # latency sample and no access log entry. Sustained, it means the latency panels are blind
+  # for the busiest clients: raise max_tracked_requests (default 1024, protocol limit 32768).
+  - alert: CqlRequestsUntracked
+    expr: sum by (job, instance, cql_stat_prefix) (rate(envoy_cql_request_untracked{job="cql-envoy"}[5m])) > 0
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "cql_proxy {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} is not following all requests"
+      description: "{{ $value | printf \"%.2f\" }} requests per second are forwarded without a record. Raise max_tracked_requests."
+
+  # Requests still waiting for a response when their connection closed. A client that is
+  # killed leaves a few; more than one request in a thousand for 10 minutes means connections
+  # are being cut under load (node restarts, idle timeouts, the proxy closing connections).
+  - alert: CqlRequestsUnanswered
+    expr: |
+      sum by (job, instance, cql_stat_prefix) (rate(envoy_cql_request_unanswered{job="cql-envoy"}[5m]))
+        / (cql:request:rate5m > 0)
+        > 0.001
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | humanizePercentage }} of CQL requests through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} get no response"
+      description: "Their connections closed first. Compare with envoy_cluster_upstream_cx_destroy_remote_with_active_rq and the node restarts of the cluster."
+
+  # A response whose stream id matches no followed request is expected once for every
+  # untracked request. More than that means the filter lost track of a stream.
+  - alert: CqlResponsesUnmatched
+    expr: |
+      sum by (job, instance, cql_stat_prefix) (increase(envoy_cql_response_unmatched{job="cql-envoy"}[10m]))
+        - sum by (job, instance, cql_stat_prefix) (increase(envoy_cql_request_untracked{job="cql-envoy"}[10m]))
+        > 5
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "cql_proxy {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} sees responses that match no request"
+      description: "About {{ $value | printf \"%.0f\" }} in 10 minutes beyond the untracked requests. Report it with the access log of the affected connections."
+
+- name: cql_proxy_auth
+  rules:
+  # More than one handshake in five ends in Bad_credentials, with at least 5 failures in the
+  # window: a deployed secret is wrong or a role was dropped.
+  - alert: CqlAuthFailureRatioHigh
+    expr: cql:auth_failure:ratio_rate5m > 0.2 and cql:auth_failure:rate5m * 300 >= 5
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | humanizePercentage }} of CQL logins through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} fail"
+      description: "The access log has the client addresses (LogQL in observability/README.md); the role of a failed login is not known to the proxy."
+
+  # Many failures whatever the ratio: a password guesser, or a fleet restarting with a stale
+  # secret. Drivers back off between attempts, so 100 in 5 minutes is far above one broken client.
+  - alert: CqlAuthFailureBurst
+    expr: sum by (job, instance, cql_stat_prefix) (increase(envoy_cql_auth_failure{job="cql-envoy"}[5m])) > 100
+    for: 0m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | printf \"%.0f\" }} failed CQL logins in 5 minutes through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }}"
+
+- name: cql_proxy_errors
+  rules:
+  # Unavailable (0x1000): the coordinator knew too few replicas alive for the consistency
+  # level before it tried. One request in a hundred for 5 minutes is an outage for some keys.
+  - alert: CqlUnavailableErrors
+    expr: |
+      cql:error_code:rate5m{cql_error_code="unavailable"}
+        / on (job, instance, cql_stat_prefix) group_left () (cql:request:rate5m > 0)
+        > 0.01
+    for: 5m
+    labels: { severity: critical }
+    annotations:
+      summary: "{{ $value | humanizePercentage }} of CQL requests through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} fail with Unavailable"
+      description: "Not enough replicas are up for the consistency level. Check nodetool status."
+
+  # Read_timeout and Write_timeout: replicas were tried and did not answer in time.
+  - alert: CqlTimeoutErrors
+    expr: |
+      cql:error_family:rate5m{cql_error_family="timeout"}
+        / on (job, instance, cql_stat_prefix) group_left () (cql:request:rate5m > 0)
+        > 0.01
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | humanizePercentage }} of CQL requests through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} time out in Cassandra"
+      description: "Read and write timeouts are split in the dashboard (errors by code). Look for slow or overloaded replicas."
+
+  # Overloaded (0x1001): the node is shedding requests. Normally zero; one every 10 seconds
+  # for 5 minutes is sustained back-pressure, not a blip.
+  - alert: CqlOverloadedErrors
+    expr: cql:error_code:rate5m{cql_error_code="overloaded"} > 0.1
+    for: 5m
+    labels: { severity: warning }
+    annotations:
+      summary: "Cassandra answers Overloaded through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} ({{ $value | printf \"%.2f\" }}/s)"
+
+  # Server_error, Read_failure, Write_failure and the other failure codes: something broke on
+  # a node (tombstone overwhelm, a failing disk, an assertion), as opposed to being slow.
+  - alert: CqlServerErrors
+    expr: |
+      sum by (job, instance, cql_stat_prefix) (cql:error_family:rate5m{cql_error_family=~"server|failure"})
+        / (cql:request:rate5m > 0)
+        > 0.01
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | humanizePercentage }} of CQL requests through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} fail in Cassandra"
+      description: "Server_error or a *_failure code. The node's system.log has the cause."
+
+  # Unprepared is how a node says it has lost a prepared statement; the driver prepares again
+  # and retries, so a few after a node restart are normal. More than one EXECUTE in twenty for
+  # 10 minutes is a storm: the prepared statement cache of the nodes is evicting (too many
+  # distinct statements, usually values inlined in the statement text) or clients prepare on
+  # one node and execute on another without re-preparing.
+  - alert: CqlUnpreparedStorm
+    expr: |
+      sum by (job, instance, cql_stat_prefix) (cql:error_family:rate5m{cql_error_family="unprepared"})
+        / sum by (job, instance, cql_stat_prefix) (cql:request_by_opcode:rate5m{cql_opcode="execute"} > 0)
+        > 0.05
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | humanizePercentage }} of EXECUTE requests through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} are answered Unprepared"
+
+  # Catch-all: one response in twenty is an ERROR of any code, client mistakes (syntax,
+  # invalid, unauthorized) included.
+  - alert: CqlErrorRatioHigh
+    expr: cql:response_error:ratio_rate5m > 0.05
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | humanizePercentage }} of CQL responses through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} are errors"
+      description: "The dashboard splits them by family and code; the access log has role, keyspace and client."
+
+- name: cql_proxy_latency
+  rules:
+  # p99 of request_time by opcode against cql:request_time_objective_us (cql-proxy.rules.yml),
+  # for opcodes with at least one sampled request every 5 seconds. request_time is what the
+  # filter sees from the first request byte to the last response byte; it includes the time
+  # large requests and responses take to arrive and excludes what Envoy itself adds, so it is
+  # Cassandra's latency as seen from the proxy, not the client's.
+  - alert: CqlRequestLatencyP99High
+    expr: |
+      (
+        cql:opcode_request_time_us:p99_5m
+          > on (cql_opcode) group_left () cql:request_time_objective_us
+      )
+      and on (job, instance, cql_stat_prefix, cql_opcode) cql:opcode_request_time_count:rate5m > 0.2
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "p99 of {{ $labels.cql_opcode }} through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} is {{ $value | printf \"%.0f\" }} us"
+      description: "Above the objective for 10 minutes. If the upstream wait (cql:opcode_request_upstream_time_us:p99_5m) is as high, Cassandra is slow; if it is much lower, the time goes into transferring large requests or results."
+
+- name: cql_proxy_topology
+  rules:
+  # A system.local / system.peers result or a node event could not be rewritten. The client got
+  # a Server_error in place of the result (drivers then fail to initialise or to refresh their
+  # node list) or lost the event; or the connection was closed because a result had to be
+  # rewritten on a stream the filter did not own. Never expected.
+  - alert: CqlTopologyRewriteFailed
+    expr: sum by (job, instance, cql_stat_prefix) (increase(envoy_cql_topology_rewrite_failed{job="cql-envoy"}[10m])) > 0
+    for: 0m
+    labels: { severity: critical }
+    annotations:
+      summary: "cql_proxy {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} failed to rewrite topology ({{ $value | printf \"%.0f\" }} in 10m)"
+      description: "Drivers may be unable to discover nodes through the proxy. Check Envoy's log for the result that could not be rewritten."
+
+  # A connection had more than 256 topology reads in flight and was closed.
+  - alert: CqlTopologyRequestOverflow
+    expr: sum by (job, instance, cql_stat_prefix) (increase(envoy_cql_topology_request_overflow{job="cql-envoy"}[10m])) > 0
+    for: 0m
+    labels: { severity: warning }
+    annotations:
+      summary: "cql_proxy {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} closed {{ $value | printf \"%.0f\" }} connections for too many topology reads in flight"
+      description: "A client is reading system.local or system.peers in a tight loop without waiting for answers."
+
+  # The cluster has a node the configured topology cannot place: a peer row that could not be
+  # identified, a system.local that got the contact endpoint for want of a match, or a peers
+  # result that passed unfiltered. Usually static_nodes is out of date (a node was replaced or
+  # added). Clients keep working but do not learn of that node, or learn the wrong endpoint.
+  - alert: CqlTopologyNodeUnidentified
+    expr: |
+      sum by (job, instance, cql_stat_prefix) (
+          increase(envoy_cql_topology_rows_dropped_unknown{job="cql-envoy"}[15m])
+        + increase(envoy_cql_topology_local_unmapped{job="cql-envoy"}[15m])
+        + increase(envoy_cql_topology_unfiltered{job="cql-envoy"}[15m])
+      ) > 0
+    for: 0m
+    labels: { severity: warning }
+    annotations:
+      summary: "cql_proxy {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} cannot map a Cassandra node to an advertised endpoint"
+      description: "Compare the topology of the filter with system.peers_v2 of the cluster (host_id, native_address)."
+
+  # Clients that read only the legacy system.peers (no port column; the Node.js driver) while
+  # some node is advertised on a port other than the contact port: they dial that node on the
+  # wrong port. The counter moves when such a connection CLOSES, so this is late by the life
+  # of the connection; envoy_cql_topology_port_not_conveyed moves at once but also counts
+  # clients that go on to read system.peers_v2. Fix: give every node an address of its own.
+  - alert: CqlLegacyPeersClientsUnreachable
+    expr: sum by (job, instance, cql_stat_prefix) (increase(envoy_cql_topology_legacy_peers_unreachable{job="cql-envoy"}[1h])) > 0
+    for: 0m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | printf \"%.0f\" }} client connections through {{ $labels.cql_stat_prefix }} on {{ $labels.instance }} could not learn the port of some node"
+      description: "They read system.peers and never system.peers_v2, and a node is advertised on a port that table cannot carry. Those clients reach only part of the cluster."
+
+- name: cql_proxy_upstream
+  rules:
+  # From Envoy's cluster statistics. A failed connect is a client connection that was accepted
+  # and then closed without reaching a node.
+  - alert: CqlUpstreamConnectFailures
+    expr: |
+      sum by (job, instance, envoy_cluster_name) (rate(envoy_cluster_upstream_cx_connect_fail{job="cql-envoy"}[5m]))
+        / (sum by (job, instance, envoy_cluster_name) (rate(envoy_cluster_upstream_cx_total{job="cql-envoy"}[5m])) > 0)
+        > 0.1
+    for: 5m
+    labels: { severity: warning }
+    annotations:
+      summary: "{{ $value | humanizePercentage }} of connections from {{ $labels.instance }} to cluster {{ $labels.envoy_cluster_name }} fail"
+      description: "Connection refused, connect timeout or a failed TLS handshake with the node. With TLS upstream, check envoy_cluster_ssl_fail_verify_* and the connection log's upstream_failure."
+
+  # Needs health_checks or outlier_detection on the cluster; without either Envoy counts
+  # every member as healthy and this never fires.
+  - alert: CqlNodeUnhealthy
+    expr: envoy_cluster_membership_healthy{job="cql-envoy"} < envoy_cluster_membership_total{job="cql-envoy"}
+    for: 5m
+    labels: { severity: warning }
+    annotations:
+      summary: "Cluster {{ $labels.envoy_cluster_name }} on {{ $labels.instance }} has {{ $value }} healthy members, fewer than configured"
+
+  - alert: CqlNoHealthyNodes
+    expr: envoy_cluster_membership_healthy{job="cql-envoy"} == 0 and envoy_cluster_membership_total{job="cql-envoy"} > 0
+    for: 1m
+    labels: { severity: critical }
+    annotations:
+      summary: "Cluster {{ $labels.envoy_cluster_name }} on {{ $labels.instance }} has no healthy member"
+      description: "In mirrored mode a per-node cluster has one member, so this is that node being down or unreachable from Envoy; for the contact cluster it is every node."
+
+- name: cql_proxy_tls
+  rules:
+  # Envoy's own gauge over every certificate it has loaded, CA certificates included, in whole
+  # days. Present in every Envoy version; does not say which certificate. A very large value
+  # means no certificate is loaded (plaintext on both hops).
+  - alert: CqlCertificateExpiryImminent
+    expr: envoy_server_days_until_first_cert_expiring{job="cql-envoy"} < 3
+    for: 10m
+    labels: { severity: critical }
+    annotations:
+      summary: "A certificate of Envoy {{ $labels.instance }} expires in {{ $value }} days"
+      description: "With TLS to Cassandra, new connections to the nodes fail when it does; with TLS to clients, every driver fails. The per-certificate panel of the dashboard says which one."
+
+  # Per certificate (label envoy_tls_certificate, the SDS secret name or the file's name), from
+  # the expiry timestamps that newer Envoy versions export. 14 days suits certificates issued
+  # for months; for short-lived certificates (SPIFFE SVIDs of hours or days) replace the
+  # threshold by about a third of the lifetime, or drop this rule and rely on CqlSdsUpdateFailed.
+  - alert: CqlCertificateExpiringSoon
+    expr: |
+      (envoy_cluster_ssl_certificate_expiration_unix_time_seconds{job="cql-envoy"} - time()) / 86400 < 14
+      or
+      (envoy_listener_ssl_certificate_expiration_unix_time_seconds{job="cql-envoy"} - time()) / 86400 < 14
+    for: 1h
+    labels: { severity: warning }
+    annotations:
+      summary: "Certificate {{ $labels.envoy_tls_certificate }} of Envoy {{ $labels.instance }} expires in {{ $value | printf \"%.1f\" }} days"
+      description: "Used by {{ $labels.envoy_cluster_name }}{{ $labels.envoy_listener_address }}. Check the job that issues and publishes it (testbed/tls/publish-sds-secret.sh shows what it has to do)."
+
+  # A secret delivered by SDS was refused (a certificate that does not parse, a key that does
+  # not match) or its file could not be read. Envoy keeps the previous secret, so nothing breaks
+  # until that one expires, which is why it has to be noticed here.
+  - alert: CqlSdsUpdateFailed
+    expr: |
+      sum by (job, instance, envoy_xds_resource_name) (
+          increase(envoy_sds_update_rejected{job="cql-envoy"}[30m])
+        + increase(envoy_sds_update_failure{job="cql-envoy"}[30m])
+        + increase(envoy_sds_key_rotation_failed{job="cql-envoy"}[30m])
+      ) > 0
+    for: 0m
+    labels: { severity: warning }
+    annotations:
+      summary: "Envoy {{ $labels.instance }} refused an update of the secret {{ $labels.envoy_xds_resource_name }}"
+      description: "The previous certificate stays in use until it expires. Envoy's log has the reason."
+
+  # Envoy could not verify a node's certificate (wrong CA, wrong SAN, expired) or the node
+  # refused Envoy's. Each one is a client connection that failed.
+  - alert: CqlUpstreamTlsVerifyFailures
+    expr: |
+      sum by (job, instance, envoy_cluster_name) (
+          rate(envoy_cluster_ssl_fail_verify_error{job="cql-envoy"}[5m])
+        + rate(envoy_cluster_ssl_fail_verify_san{job="cql-envoy"}[5m])
+        + rate(envoy_cluster_ssl_fail_verify_cert_hash{job="cql-envoy"}[5m])
+        + rate(envoy_cluster_ssl_fail_verify_no_cert{job="cql-envoy"}[5m])
+      ) > 0
+    for: 5m
+    labels: { severity: warning }
+    annotations:
+      summary: "Envoy {{ $labels.instance }} rejects the certificate of nodes in {{ $labels.envoy_cluster_name }}"
+
+  # Clients whose certificate Envoy refuses (TLS on the client hop). One misconfigured client
+  # retrying gives a steady trickle; this is one failure every 10 seconds for 10 minutes.
+  - alert: CqlDownstreamTlsVerifyFailures
+    expr: |
+      sum by (job, instance, envoy_listener_address) (
+          rate(envoy_listener_ssl_fail_verify_error{job="cql-envoy"}[5m])
+        + rate(envoy_listener_ssl_fail_verify_san{job="cql-envoy"}[5m])
+        + rate(envoy_listener_ssl_fail_verify_cert_hash{job="cql-envoy"}[5m])
+        + rate(envoy_listener_ssl_fail_verify_no_cert{job="cql-envoy"}[5m])
+      ) > 0.1
+    for: 10m
+    labels: { severity: warning }
+    annotations:
+      summary: "Envoy {{ $labels.instance }} rejects client certificates on {{ $labels.envoy_listener_address }} ({{ $value | printf \"%.2f\" }}/s)"

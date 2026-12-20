@@ -1,0 +1,222 @@
+# OBSERVED: envoyproxy/envoy:v1.40.2 (stock, no cql_proxy), cut down to the series
+# that prometheus/scrape-config.yml keeps. See observability/tools/make_sample.py.
+#
+# The same Envoy had a filter with stats rooted at cql.<prefix>. (network RBAC with
+# stat_prefix "cql.contact.") and the cql_stat_prefix tag rule. It rendered
+#   cql.contact.rbac.allowed: 0
+# as
+#   envoy_cql_rbac_allowed{cql_stat_prefix="contact"} 0
+# which is the rule the derived cql_proxy sample is built on.
+# TYPE envoy_cluster_client_ssl_socket_factory_ssl_context_update_by_sds counter
+envoy_cluster_client_ssl_socket_factory_ssl_context_update_by_sds{envoy_cluster_name="cassandra_contact"} 1
+# TYPE envoy_cluster_health_check_attempt counter
+envoy_cluster_health_check_attempt{envoy_cluster_name="cassandra_contact"} 2
+# TYPE envoy_cluster_health_check_failure counter
+envoy_cluster_health_check_failure{envoy_cluster_name="cassandra_contact"} 2
+# TYPE envoy_cluster_health_check_network_failure counter
+envoy_cluster_health_check_network_failure{envoy_cluster_name="cassandra_contact"} 2
+# TYPE envoy_cluster_health_check_success counter
+envoy_cluster_health_check_success{envoy_cluster_name="cassandra_contact"} 0
+# TYPE envoy_cluster_ssl_connection_error counter
+envoy_cluster_ssl_connection_error{envoy_cluster_name="cassandra_contact"} 0
+# TYPE envoy_cluster_ssl_fail_verify_cert_hash counter
+envoy_cluster_ssl_fail_verify_cert_hash{envoy_cluster_name="cassandra_contact"} 0
+# TYPE envoy_cluster_ssl_fail_verify_error counter
+envoy_cluster_ssl_fail_verify_error{envoy_cluster_name="cassandra_contact"} 0
+# TYPE envoy_cluster_ssl_fail_verify_no_cert counter
+envoy_cluster_ssl_fail_verify_no_cert{envoy_cluster_name="cassandra_contact"} 0
+# TYPE envoy_cluster_ssl_fail_verify_san counter
+envoy_cluster_ssl_fail_verify_san{envoy_cluster_name="cassandra_contact"} 0
+# TYPE envoy_cluster_ssl_handshake counter
+envoy_cluster_ssl_handshake{envoy_cluster_name="cassandra_contact"} 0
+# TYPE envoy_cluster_upstream_cx_connect_fail counter
+envoy_cluster_upstream_cx_connect_fail{envoy_cluster_name="cassandra_contact"} 1
+envoy_cluster_upstream_cx_connect_fail{envoy_cluster_name="cassandra_node1"} 1
+# TYPE envoy_cluster_upstream_cx_connect_timeout counter
+envoy_cluster_upstream_cx_connect_timeout{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_connect_timeout{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_upstream_cx_destroy_local_with_active_rq counter
+envoy_cluster_upstream_cx_destroy_local_with_active_rq{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_destroy_local_with_active_rq{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_upstream_cx_destroy_remote_with_active_rq counter
+envoy_cluster_upstream_cx_destroy_remote_with_active_rq{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_destroy_remote_with_active_rq{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_upstream_cx_none_healthy counter
+envoy_cluster_upstream_cx_none_healthy{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_none_healthy{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_upstream_cx_overflow counter
+envoy_cluster_upstream_cx_overflow{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_overflow{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_upstream_cx_rx_bytes_total counter
+envoy_cluster_upstream_cx_rx_bytes_total{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_rx_bytes_total{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_upstream_cx_total counter
+envoy_cluster_upstream_cx_total{envoy_cluster_name="cassandra_contact"} 1
+envoy_cluster_upstream_cx_total{envoy_cluster_name="cassandra_node1"} 1
+# TYPE envoy_cluster_upstream_cx_tx_bytes_total counter
+envoy_cluster_upstream_cx_tx_bytes_total{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_tx_bytes_total{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_listener_downstream_cx_destroy counter
+envoy_listener_downstream_cx_destroy{envoy_listener_address="0.0.0.0_6379"} 0
+envoy_listener_downstream_cx_destroy{envoy_listener_address="0.0.0.0_9042"} 1
+envoy_listener_downstream_cx_destroy{envoy_listener_address="0.0.0.0_9043"} 1
+# TYPE envoy_listener_downstream_cx_overflow counter
+envoy_listener_downstream_cx_overflow{envoy_listener_address="0.0.0.0_6379"} 0
+envoy_listener_downstream_cx_overflow{envoy_listener_address="0.0.0.0_9042"} 0
+envoy_listener_downstream_cx_overflow{envoy_listener_address="0.0.0.0_9043"} 0
+# TYPE envoy_listener_downstream_cx_overload_reject counter
+envoy_listener_downstream_cx_overload_reject{envoy_listener_address="0.0.0.0_6379"} 0
+envoy_listener_downstream_cx_overload_reject{envoy_listener_address="0.0.0.0_9042"} 0
+envoy_listener_downstream_cx_overload_reject{envoy_listener_address="0.0.0.0_9043"} 0
+# TYPE envoy_listener_downstream_cx_total counter
+envoy_listener_downstream_cx_total{envoy_listener_address="0.0.0.0_6379"} 0
+envoy_listener_downstream_cx_total{envoy_listener_address="0.0.0.0_9042"} 1
+envoy_listener_downstream_cx_total{envoy_listener_address="0.0.0.0_9043"} 1
+# TYPE envoy_listener_downstream_cx_transport_socket_connect_timeout counter
+envoy_listener_downstream_cx_transport_socket_connect_timeout{envoy_listener_address="0.0.0.0_6379"} 0
+envoy_listener_downstream_cx_transport_socket_connect_timeout{envoy_listener_address="0.0.0.0_9042"} 0
+envoy_listener_downstream_cx_transport_socket_connect_timeout{envoy_listener_address="0.0.0.0_9043"} 0
+# TYPE envoy_listener_server_ssl_socket_factory_ssl_context_update_by_sds counter
+envoy_listener_server_ssl_socket_factory_ssl_context_update_by_sds{envoy_listener_address="0.0.0.0_9042"} 0
+# TYPE envoy_listener_ssl_connection_error counter
+envoy_listener_ssl_connection_error{envoy_listener_address="0.0.0.0_9042"} 0
+# TYPE envoy_listener_ssl_fail_verify_cert_hash counter
+envoy_listener_ssl_fail_verify_cert_hash{envoy_listener_address="0.0.0.0_9042"} 0
+# TYPE envoy_listener_ssl_fail_verify_error counter
+envoy_listener_ssl_fail_verify_error{envoy_listener_address="0.0.0.0_9042"} 0
+# TYPE envoy_listener_ssl_fail_verify_no_cert counter
+envoy_listener_ssl_fail_verify_no_cert{envoy_listener_address="0.0.0.0_9042"} 0
+# TYPE envoy_listener_ssl_fail_verify_san counter
+envoy_listener_ssl_fail_verify_san{envoy_listener_address="0.0.0.0_9042"} 0
+# TYPE envoy_listener_ssl_handshake counter
+envoy_listener_ssl_handshake{envoy_listener_address="0.0.0.0_9042"} 0
+# TYPE envoy_listener_ssl_no_certificate counter
+envoy_listener_ssl_no_certificate{envoy_listener_address="0.0.0.0_9042"} 0
+# TYPE envoy_sds_key_rotation_failed counter
+envoy_sds_key_rotation_failed{envoy_xds_resource_name="envoy_client"} 0
+# TYPE envoy_sds_update_attempt counter
+envoy_sds_update_attempt{envoy_xds_resource_name="envoy_client"} 1
+# TYPE envoy_sds_update_failure counter
+envoy_sds_update_failure{envoy_xds_resource_name="envoy_client"} 0
+# TYPE envoy_sds_update_rejected counter
+envoy_sds_update_rejected{envoy_xds_resource_name="envoy_client"} 0
+# TYPE envoy_sds_update_success counter
+envoy_sds_update_success{envoy_xds_resource_name="envoy_client"} 1
+# TYPE envoy_tcp_downstream_cx_no_route counter
+envoy_tcp_downstream_cx_no_route{envoy_tcp_prefix="cql_contact"} 0
+envoy_tcp_downstream_cx_no_route{envoy_tcp_prefix="cql_node1"} 0
+# TYPE envoy_tcp_downstream_cx_rx_bytes_total counter
+envoy_tcp_downstream_cx_rx_bytes_total{envoy_tcp_prefix="cql_contact"} 0
+envoy_tcp_downstream_cx_rx_bytes_total{envoy_tcp_prefix="cql_node1"} 0
+# TYPE envoy_tcp_downstream_cx_total counter
+envoy_tcp_downstream_cx_total{envoy_tcp_prefix="cql_contact"} 1
+envoy_tcp_downstream_cx_total{envoy_tcp_prefix="cql_node1"} 1
+# TYPE envoy_tcp_downstream_cx_tx_bytes_total counter
+envoy_tcp_downstream_cx_tx_bytes_total{envoy_tcp_prefix="cql_contact"} 0
+envoy_tcp_downstream_cx_tx_bytes_total{envoy_tcp_prefix="cql_node1"} 0
+# TYPE envoy_tcp_idle_timeout counter
+envoy_tcp_idle_timeout{envoy_tcp_prefix="cql_contact"} 0
+envoy_tcp_idle_timeout{envoy_tcp_prefix="cql_node1"} 0
+# TYPE envoy_cluster_membership_degraded gauge
+envoy_cluster_membership_degraded{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_membership_degraded{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_membership_excluded gauge
+envoy_cluster_membership_excluded{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_membership_excluded{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_membership_healthy gauge
+envoy_cluster_membership_healthy{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_membership_healthy{envoy_cluster_name="cassandra_node1"} 1
+# TYPE envoy_cluster_membership_total gauge
+envoy_cluster_membership_total{envoy_cluster_name="cassandra_contact"} 2
+envoy_cluster_membership_total{envoy_cluster_name="cassandra_node1"} 1
+# TYPE envoy_cluster_ssl_certificate_expiration_unix_time_seconds gauge
+envoy_cluster_ssl_certificate_expiration_unix_time_seconds{envoy_tls_certificate="envoy_client",envoy_cluster_name="cassandra_contact"} 1801507999
+envoy_cluster_ssl_certificate_expiration_unix_time_seconds{envoy_tls_certificate="unnamed_ca_cert_e3b0c442",envoy_cluster_name="cassandra_contact"} 1832179999
+# TYPE envoy_cluster_upstream_cx_active gauge
+envoy_cluster_upstream_cx_active{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_active{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_listener_downstream_cx_active gauge
+envoy_listener_downstream_cx_active{envoy_listener_address="0.0.0.0_6379"} 0
+envoy_listener_downstream_cx_active{envoy_listener_address="0.0.0.0_9042"} 0
+envoy_listener_downstream_cx_active{envoy_listener_address="0.0.0.0_9043"} 0
+# TYPE envoy_listener_ssl_certificate_expiration_unix_time_seconds gauge
+envoy_listener_ssl_certificate_expiration_unix_time_seconds{envoy_tls_certificate="leaf",envoy_listener_address="0.0.0.0_9042"} 1801507999
+# TYPE envoy_sds_update_time gauge
+envoy_sds_update_time{envoy_xds_resource_name="envoy_client"} 1797620050744
+# TYPE envoy_server_concurrency gauge
+envoy_server_concurrency{} 1
+# TYPE envoy_server_days_until_first_cert_expiring gauge
+envoy_server_days_until_first_cert_expiring{} 44
+# TYPE envoy_server_live gauge
+envoy_server_live{} 1
+# TYPE envoy_server_memory_allocated gauge
+envoy_server_memory_allocated{} 7094600
+# TYPE envoy_server_memory_heap_size gauge
+envoy_server_memory_heap_size{} 12582912
+# TYPE envoy_server_state gauge
+envoy_server_state{} 0
+# TYPE envoy_server_total_connections gauge
+envoy_server_total_connections{} 0
+# TYPE envoy_server_uptime gauge
+envoy_server_uptime{} 5
+# TYPE envoy_cluster_upstream_cx_connect_ms histogram
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="0.5"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="1"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="5"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="10"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="25"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="50"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="100"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="250"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="500"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="1000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="2500"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="5000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="10000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="30000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="60000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="300000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="600000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="1800000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="3600000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_contact",le="+Inf"} 0
+envoy_cluster_upstream_cx_connect_ms_sum{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_connect_ms_count{envoy_cluster_name="cassandra_contact"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="0.5"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="1"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="5"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="10"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="25"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="50"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="100"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="250"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="500"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="1000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="2500"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="5000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="10000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="30000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="60000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="300000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="600000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="1800000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="3600000"} 0
+envoy_cluster_upstream_cx_connect_ms_bucket{envoy_cluster_name="cassandra_node1",le="+Inf"} 0
+envoy_cluster_upstream_cx_connect_ms_sum{envoy_cluster_name="cassandra_node1"} 0
+envoy_cluster_upstream_cx_connect_ms_count{envoy_cluster_name="cassandra_node1"} 0
+# TYPE envoy_cluster_endpoint_cx_connect_fail counter
+envoy_cluster_endpoint_cx_connect_fail{envoy_cluster_name="cassandra_contact",envoy_endpoint_address="127.0.0.1:9043"} 0
+envoy_cluster_endpoint_cx_connect_fail{envoy_cluster_name="cassandra_contact",envoy_endpoint_address="127.0.0.1:9999"} 1
+envoy_cluster_endpoint_cx_connect_fail{envoy_cluster_name="cassandra_node1",envoy_endpoint_address="127.0.0.1:9998"} 1
+# TYPE envoy_cluster_endpoint_cx_total counter
+envoy_cluster_endpoint_cx_total{envoy_cluster_name="cassandra_contact",envoy_endpoint_address="127.0.0.1:9043"} 0
+envoy_cluster_endpoint_cx_total{envoy_cluster_name="cassandra_contact",envoy_endpoint_address="127.0.0.1:9999"} 1
+envoy_cluster_endpoint_cx_total{envoy_cluster_name="cassandra_node1",envoy_endpoint_address="127.0.0.1:9998"} 1
+# TYPE envoy_cluster_endpoint_cx_active gauge
+envoy_cluster_endpoint_cx_active{envoy_cluster_name="cassandra_contact",envoy_endpoint_address="127.0.0.1:9043"} 0
+envoy_cluster_endpoint_cx_active{envoy_cluster_name="cassandra_contact",envoy_endpoint_address="127.0.0.1:9999"} 0
+envoy_cluster_endpoint_cx_active{envoy_cluster_name="cassandra_node1",envoy_endpoint_address="127.0.0.1:9998"} 0
+# TYPE envoy_cluster_endpoint_healthy gauge
+envoy_cluster_endpoint_healthy{envoy_cluster_name="cassandra_contact",envoy_endpoint_address="127.0.0.1:9043"} 0
+envoy_cluster_endpoint_healthy{envoy_cluster_name="cassandra_contact",envoy_endpoint_address="127.0.0.1:9999"} 0
+envoy_cluster_endpoint_healthy{envoy_cluster_name="cassandra_node1",envoy_endpoint_address="127.0.0.1:9998"} 1

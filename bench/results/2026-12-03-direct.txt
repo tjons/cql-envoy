@@ -1,0 +1,44 @@
+# label=direct target=172.30.42.11 image=cassandra:5.0 ops=200000 threads=32
+# host: Linux 7.1.13-402.asahi.fc44.aarch64+16k aarch64, 10 cpus, 30G RAM, page size 16384
+## write
+Results:
+Op rate                   :   20,008 op/s  [WRITE: 20,008 op/s]
+Partition rate            :   20,008 pk/s  [WRITE: 20,008 pk/s]
+Row rate                  :   20,008 row/s [WRITE: 20,008 row/s]
+Latency mean              :    1.5 ms [WRITE: 1.5 ms]
+Latency median            :    1.2 ms [WRITE: 1.2 ms]
+Latency 95th percentile   :    3.2 ms [WRITE: 3.2 ms]
+Latency 99th percentile   :    6.3 ms [WRITE: 6.3 ms]
+Latency 99.9th percentile :   20.1 ms [WRITE: 20.1 ms]
+Latency max               :   34.2 ms [WRITE: 34.2 ms]
+Total partitions          :    200,000 [WRITE: 200,000]
+Total errors              :          0 [WRITE: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:09
+
+END
+## read
+Results:
+Op rate                   :   18,639 op/s  [READ: 18,639 op/s]
+Partition rate            :   18,639 pk/s  [READ: 18,639 pk/s]
+Row rate                  :   18,639 row/s [READ: 18,639 row/s]
+Latency mean              :    1.6 ms [READ: 1.6 ms]
+Latency median            :    1.3 ms [READ: 1.3 ms]
+Latency 95th percentile   :    3.3 ms [READ: 3.3 ms]
+Latency 99th percentile   :    5.6 ms [READ: 5.6 ms]
+Latency 99.9th percentile :   11.2 ms [READ: 11.2 ms]
+Latency max               :   29.1 ms [READ: 29.1 ms]
+Total partitions          :    200,000 [READ: 200,000]
+Total errors              :          0 [READ: 0]
+Total GC count            : 0
+Total GC memory           : 0 B
+Total GC time             :    0.0 seconds
+Avg GC time               :    NaN ms
+StdDev GC time            :    0.0 ms
+Total operation time      : 00:00:10
+
+END

@@ -1,0 +1,27 @@
+21:36:37 START testbed-up
+21:40:06 END   testbed-up rc=0 secs=209
+21:40:06 START testbed-init
+21:40:10 END   testbed-init rc=0 secs=4
+21:40:10 START pull-socat
+21:40:12 END   pull-socat rc=0 secs=2
+21:40:12 START harness-socat
+21:51:53 END   harness-socat rc=0 secs=701
+21:51:53 START envoy-nofilter
+22:01:09 END   envoy-nofilter rc=0 secs=556
+22:01:09 START filter-pass
+22:13:08 END   filter-pass rc=0 secs=719
+22:13:08 START mirrored
+22:26:09 END   mirrored rc=1 secs=781
+22:26:09 START failover-pass
+22:36:01 END   failover-pass rc=1 secs=592
+22:36:01 START failover-mirror
+22:42:21 END   failover-mirror rc=0 secs=380
+22:42:22 START bench-nofilter
+22:49:31 END   bench-nofilter rc=1 secs=429
+22:49:31 START bench-pass
+22:56:37 END   bench-pass rc=1 secs=426
+22:56:37 START bench-mirrored
+23:04:35 END   bench-mirrored rc=1 secs=478
+23:04:35 START testbed-stop
+23:04:58 END   testbed-stop rc=0 secs=23
+23:04:58 ALL DONE

@@ -1,0 +1,121 @@
+// Proposed configuration messages for the authorization part of the cql_proxy filter
+// (PLAN.md §5.1). A plain message shaped like the YAML sketch of the plan; not Envoy's
+// unified matcher API. Meant to be included in the filter's config proto, e.g. as
+//
+//   message CqlProxy { ...; cql_authz.Authorization authorization = N; }
+//
+// Field names and nesting match the structs in src/cql_authz/policy.h one to one, so the
+// filter's translation is mechanical. The library itself has no protobuf dependency.
+// The semantics (how policies combine, every default) are specified in README.md.
+//
+// The YAML of PLAN.md §5.1 is this message in YAML form:
+//
+//   authorization:
+//     default_action: ALLOW
+//     policies:
+//       orders-tenant-acme:
+//         principals:
+//           - cql_role: { exact: "orders_svc" }
+//           - authenticated: { principal_name: { exact: "spiffe://prod/ns/orders/sa/orders" } }
+//         constraints:
+//           - keyspace: orders
+//             table: line_items
+//             operations: [SELECT, INSERT, UPDATE, DELETE]
+//             partition_key:
+//               tenant_id: { exact: "acme" }
+//             require_partition_key: true
+syntax = "proto3";
+
+package cql_authz;
+
+// What happens to a statement whose target is covered by no constraint of the principal.
+enum Action {
+  // Cassandra's own grants decide; the proxy only adds constraints. The default.
+  ALLOW = 0;
+  // Refused. Every principal then needs constraints for everything it does, including
+  // the system keyspaces drivers read (system, system_schema, ...).
+  DENY = 1;
+}
+
+// Operation classes a constraint grants.
+enum Operation {
+  OPERATION_UNSPECIFIED = 0; // invalid
+  SELECT = 1;
+  INSERT = 2;
+  UPDATE = 3;
+  DELETE = 4;
+  TRUNCATE = 5;
+  // CREATE / ALTER / DROP of keyspaces, tables, indexes, materialized views, types,
+  // functions, aggregates and triggers.
+  DDL = 6;
+  // GRANT / REVOKE, CREATE / ALTER / DROP ROLE and USER, LIST, ADD / DROP IDENTITY.
+  DCL = 7;
+  DESCRIBE = 8;
+  // Every operation above. Must be the only entry.
+  ALL = 9;
+  // No operation: the scope is closed to the principal. Must be the only entry.
+  NONE = 10;
+}
+
+message StringMatcher {
+  oneof match {
+    // The whole string, case-sensitive.
+    string exact = 1;
+    string prefix = 2;
+    // Must be true. Matches every connection, also one without this kind of identity.
+    bool any = 3;
+  }
+}
+
+// The identity Envoy authenticated on the downstream connection.
+message AuthenticatedPrincipal {
+  // The peer certificate's principal: its SPIFFE ID (URI SAN) with mTLS.
+  StringMatcher principal_name = 1;
+}
+
+// One alternative of a policy's principals. At least one field must be set; the fields
+// that are set must all match.
+message Principal {
+  // The CQL role the connection logged in as, known after the server's AUTH_SUCCESS.
+  StringMatcher cql_role = 1;
+  AuthenticatedPrincipal authenticated = 2;
+}
+
+// The values a principal may address in one partition-key column. Written as text and
+// converted to the column's type when that is known: acme, 42, a uuid, true, 2026-12-01,
+// 2026-12-01T10:00:00Z, 10.0.0.1, 0xcafe. A value that is not valid for the column's type
+// matches nothing. Set `exact` or `any_of`, not both.
+message ValueMatcher {
+  optional string exact = 1;
+  repeated string any_of = 2;
+}
+
+message Constraint {
+  // Keyspace name as the schema stores it (lower case unless it was created quoted), or
+  // "*": every keyspace, and statements that name none. Required.
+  string keyspace = 1;
+  // Table name, or "" / "*": every table of the keyspace and its keyspace-level
+  // statements. Must be "" / "*" when keyspace is "*".
+  string table = 2;
+  // What the principal may do in this scope. At least one entry.
+  repeated Operation operations = 3;
+  // Partition-key column name -> allowed values. The statement must restrict each of
+  // these columns with `=` or `IN` to allowed values only. Usable with SELECT, INSERT,
+  // UPDATE and DELETE (and ALL, which then grants only those four).
+  map<string, ValueMatcher> partition_key = 4;
+  // The statement must restrict every partition-key column with `=` or `IN` (no scans,
+  // ALLOW FILTERING or index queries across partitions, token() ranges).
+  bool require_partition_key = 5;
+}
+
+message Policy {
+  // Alternatives: the policy applies to a connection that matches any of them.
+  repeated Principal principals = 1;
+  repeated Constraint constraints = 2;
+}
+
+message Authorization {
+  Action default_action = 1;
+  // By policy name. Names only label the policy (logs, error paths).
+  map<string, Policy> policies = 2;
+}

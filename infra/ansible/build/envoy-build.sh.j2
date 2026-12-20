@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Installed by cql-envoy infra/ansible/build/build_node.yml.
+#
+#   envoy-build dev              sanity build: ./ci/do_ci.sh dev (binary + tests)
+#   envoy-build contrib          bazel build //contrib/exe:envoy-static
+#   envoy-build shell            interactive shell in the envoy-build container
+#   envoy-build run '<command>'  any command in the container, e.g.
+#                                envoy-build run './ci/do_ci.sh dev.contrib.server'
+#
+# Output goes to the terminal and to {{ cache_mount }}/logs/ (on the cache
+# volume, so it survives the idle reaper deleting the server). Run it inside
+# tmux: a full build outlives most SSH sessions.
+set -euo pipefail
+
+export ENVOY_DOCKER_BUILD_DIR="{{ envoy_build_dir }}"
+cd "{{ envoy_src_dir }}"
+
+case "${1:-}" in
+  dev)     label=dev;     cmd='./ci/do_ci.sh dev' ;;
+  contrib) label=contrib; cmd='bazel build //contrib/exe:envoy-static' ;;
+  run)     label=run;     cmd="${2:?usage: envoy-build run '<command>'}" ;;
+  shell)   exec ./ci/run_envoy_docker.sh ;;
+  *)       sed -n '3,9p' "$0" >&2; exit 2 ;;
+esac
+
+log="{{ cache_mount }}/logs/$(date +%Y%m%d-%H%M%S)-$label.log"
+echo "==> $cmd"
+echo "==> log: $log"
+start=$SECONDS
+# `script` keeps a pty on the container (the compose service sets tty: true)
+# while still writing the log; -e passes the build's exit status through.
+rc=0
+script -qefc "./ci/run_envoy_docker.sh $(printf '%q' "$cmd")" "$log" || rc=$?
+echo "==> exit $rc after $(( (SECONDS - start) / 60 )) min" | tee -a "$log"
+exit "$rc"

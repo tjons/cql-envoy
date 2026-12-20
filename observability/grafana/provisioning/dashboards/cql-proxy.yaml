@@ -1,0 +1,22 @@
+# Grafana dashboard provider for the CQL proxy dashboard. Only needed if no provider reads the
+# directory yet: where one already does (a provider with options.path /etc/grafana/dashboards,
+# say), copying grafana/dashboards/cql-proxy.json into that directory is all there is to do.
+#
+# The dashboard picks its datasources with two variables that default to the datasource uids
+# `prometheus` and `loki`. Give the provisioned datasources those uids, or choose them in the
+# dashboard's variable bar.
+apiVersion: 1
+
+providers:
+  - name: cql-proxy
+    orgId: 1
+    folder: Cassandra
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 60
+    # The repository owns the dashboard; edits in the UI are reverted on reload. Change
+    # observability/tools/gen_dashboard.py instead.
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards
+      foldersFromFilesStructure: false

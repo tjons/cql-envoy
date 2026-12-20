@@ -1,0 +1,58 @@
+{
+  "pcap": "capture.pcap",
+  "port": 9042,
+  "connections": [
+    {
+      "name": "conn00",
+      "client": "172.30.42.23:40498",
+      "server": "172.30.42.50:9042",
+      "request_bytes": 492,
+      "response_bytes": 3225,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 9,
+      "response_frames": 9
+    },
+    {
+      "name": "conn01",
+      "client": "172.30.42.50:44744",
+      "server": "172.30.42.11:9042",
+      "request_bytes": 492,
+      "response_bytes": 3225,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 9,
+      "response_frames": 9
+    },
+    {
+      "name": "conn02",
+      "client": "172.30.42.23:44332",
+      "server": "172.30.42.12:9042",
+      "request_bytes": 209,
+      "response_bytes": 93,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 3,
+      "response_frames": 3
+    },
+    {
+      "name": "conn03",
+      "client": "172.30.42.23:53906",
+      "server": "172.30.42.13:9042",
+      "request_bytes": 209,
+      "response_bytes": 93,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 3,
+      "response_frames": 3
+    }
+  ]
+}

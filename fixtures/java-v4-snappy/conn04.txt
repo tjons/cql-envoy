@@ -1,0 +1,42 @@
+# request bytes=1288 frames=20
+> v4 s=     0 OPTIONS        f=-   len=      0
+> v4 s=     0 STARTUP        f=-   len=    263 CLIENT_ID=8e93b726-160a-405f-b785-174ed69f3b53 COMPRESSION=snappy CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v4 s=     0 AUTH_RESPONSE  f=C   len=     23 <compressed body>
+> v4 s=     0 QUERY          f=C   len=     46 <compressed body>
+> v4 s=     0 REGISTER       f=C   len=     46 <compressed body>
+> v4 s=     0 QUERY          f=C   len=     35 <compressed body>
+> v4 s=     1 QUERY          f=C   len=     38 <compressed body>
+> v4 s=     0 QUERY          f=C   len=     67 <compressed body>
+> v4 s=     1 QUERY          f=C   len=     35 <compressed body>
+> v4 s=     0 QUERY          f=C   len=     50 <compressed body>
+> v4 s=     1 QUERY          f=C   len=     46 <compressed body>
+> v4 s=     2 QUERY          f=C   len=     47 <compressed body>
+> v4 s=     3 QUERY          f=C   len=     48 <compressed body>
+> v4 s=     4 QUERY          f=C   len=     48 <compressed body>
+> v4 s=     5 QUERY          f=C   len=     46 <compressed body>
+> v4 s=     6 QUERY          f=C   len=     50 <compressed body>
+> v4 s=     7 QUERY          f=C   len=     51 <compressed body>
+> v4 s=     8 QUERY          f=C   len=     58 <compressed body>
+> v4 s=     9 QUERY          f=C   len=     55 <compressed body>
+> v4 s=    10 QUERY          f=C   len=     56 <compressed body>
+# response bytes=26166 frames=20
+< v4 s=     0 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v4 s=     0 AUTHENTICATE   f=C   len=     51 <compressed body>
+< v4 s=     0 AUTH_SUCCESS   f=C   len=      6 <compressed body>
+< v4 s=     0 RESULT         f=C   len=     56 <compressed body>
+< v4 s=     0 READY          f=C   len=      1 <compressed body>
+< v4 s=     0 RESULT         f=C   len=    925 <compressed body>
+< v4 s=     1 RESULT         f=C   len=    999 <compressed body>
+< v4 s=     0 RESULT         f=C   len=     67 <compressed body>
+< v4 s=     1 RESULT         f=C   len=    961 <compressed body>
+< v4 s=     0 RESULT         f=C   len=    345 <compressed body>
+< v4 s=     6 RESULT         f=C   len=    156 <compressed body>
+< v4 s=     1 RESULT         f=C   len=     92 <compressed body>
+< v4 s=     7 RESULT         f=C   len=    143 <compressed body>
+< v4 s=     5 RESULT         f=C   len=    485 <compressed body>
+< v4 s=     4 RESULT         f=C   len=    275 <compressed body>
+< v4 s=     8 RESULT         f=C   len=     73 <compressed body>
+< v4 s=     9 RESULT         f=C   len=   1270 <compressed body>
+< v4 s=     2 RESULT         f=C   len=   4651 <compressed body>
+< v4 s=     3 RESULT         f=C   len=   6983 <compressed body>
+< v4 s=    10 RESULT         f=C   len=   8345 <compressed body>

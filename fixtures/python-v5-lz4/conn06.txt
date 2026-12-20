@@ -1,0 +1,22 @@
+# request bytes=531 frames=8
+# note: switched to v5 segment framing after STARTUP (offset 127)
+# note: 6 segments (2 compressed), all CRCs valid
+> v5 s=     0 OPTIONS        f=-   len=      0
+> v5 s=     1 STARTUP        f=-   len=    109 COMPRESSION=lz4 CQL_VERSION=3.4.7 DRIVER_NAME=Apache Cassandra Python Driver DRIVER_VERSION=3.30.1
+> v5 s=     2 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v5 s=     3 QUERY          f=-   len=     23 cl=ONE q="USE "testbed""
+> v5 s=     4 PREPARE        f=-   len=     40 q="SELECT * FROM users WHERE id = ?"
+> v5 s=     0 SEGMENT        f=-   len=     77 <compressed segment, self_contained=True>
+> v5 s=     6 PREPARE        f=-   len=     50 q="INSERT INTO users (id, name) VALUES (?, ?)"
+> v5 s=     0 SEGMENT        f=-   len=     85 <compressed segment, self_contained=True>
+# response bytes=1032 frames=8
+# note: switched to v5 segment framing after AUTHENTICATE (offset 169)
+# note: 6 segments (3 compressed), all CRCs valid
+< v5 s=     0 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=     1 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=     2 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     3 RESULT         f=-   len=     13 Set_keyspace testbed
+< v5 s=     0 SEGMENT        f=-   len=    105 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    447 <compressed segment, self_contained=True>
+< v5 s=     7 ERROR          f=-   len=     89 code=0x2100(Unauthorized) msg="User app_ro has no MODIFY permission on <table testbed.users> or any of its p..."

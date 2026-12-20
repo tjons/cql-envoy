@@ -1,0 +1,378 @@
+syntax = "proto3";
+
+package envoy.extensions.filters.network.cql_proxy.v3alpha;
+
+import "envoy/config/accesslog/v3/accesslog.proto";
+import "envoy/type/matcher/v3/string.proto";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/wrappers.proto";
+
+import "udpa/annotations/status.proto";
+import "validate/validate.proto";
+
+option java_package = "io.envoyproxy.envoy.extensions.filters.network.cql_proxy.v3alpha";
+option java_outer_classname = "CqlProxyProto";
+option java_multiple_files = true;
+option go_package = "github.com/envoyproxy/go-control-plane/contrib/envoy/extensions/filters/network/cql_proxy/v3alpha";
+option (udpa.annotations.file_status).work_in_progress = true;
+option (udpa.annotations.file_status).package_version_status = ACTIVE;
+
+// [#protodoc-title: CQL proxy]
+// CQL (Cassandra native protocol) proxy :ref:`configuration overview
+// <config_network_filters_cql_proxy>`.
+// [#extension: envoy.filters.network.cql_proxy]
+
+// The CQL proxy filter decodes the Cassandra native protocol (versions 3, 4 and 5) in both
+// directions. It is not a terminal filter: it must be followed by
+// :ref:`tcp_proxy <config_network_filters_tcp_proxy>`, which owns the upstream connection.
+// [#next-free-field: 10]
+message CqlProxy {
+  // The human readable prefix to use when emitting :ref:`statistics
+  // <config_network_filters_cql_proxy_stats>`.
+  string stat_prefix = 1 [(validate.rules).string = {min_len: 1}];
+
+  // The largest frame body, in bytes, accepted from either peer. A frame header that announces a
+  // larger body is a decoding error and the connection is closed. Defaults to 268435456 (256 MiB),
+  // the limit of the protocol itself.
+  google.protobuf.UInt32Value max_frame_size = 2 [(validate.rules).uint32 = {lte: 268435456 gt: 0}];
+
+  // Rewriting of the cluster topology that drivers discover. By default nothing is rewritten.
+  Topology topology = 3;
+
+  // [#not-implemented-hide:] Per-request authorization, in addition to the permissions Cassandra
+  // itself enforces. Setting this field is rejected until the feature is implemented.
+  Authorization authorization = 4;
+
+  // [#not-implemented-hide:] Switches used while the filter is developed. They are not part of
+  // the API and will be removed.
+  Experimental experimental = 5;
+
+  // Access loggers that get one entry per CQL request, written when the response has passed
+  // completely (or the request ended without one), and one entry per ``EVENT`` frame. Any access
+  // logger can be used. Besides the usual format commands, which describe the connection here
+  // (addresses, upstream host, TLS peer; ``%START_TIME%`` and ``%DURATION%`` are the connection's),
+  // a format can use the ``%CQL_...%`` commands listed in the :ref:`filter documentation
+  // <config_network_filters_cql_proxy_access_log>`. Without loggers, nothing is formatted and the
+  // filter does not read the fields that only a log needs.
+  //
+  // The ``filter`` of an access logger sees the connection, not the request: use
+  // ``access_log_options`` to select requests.
+  repeated config.accesslog.v3.AccessLog access_log = 6;
+
+  // Which requests are written to ``access_log``.
+  AccessLogOptions access_log_options = 7;
+
+  // How many requests awaiting a response the filter follows per connection, for latency
+  // statistics and access logs. Requests beyond that are forwarded as usual but not measured or
+  // logged; they are counted in ``request_untracked``. Defaults to 1024.
+  google.protobuf.UInt32Value max_tracked_requests = 8
+      [(validate.rules).uint32 = {lte: 32768 gte: 1}];
+
+  // Until the first byte from the server has passed, close the client's connection with a TCP
+  // reset instead of an orderly close (the socket is set to ``SO_LINGER`` 0 and back). When
+  // :ref:`tcp_proxy <config_network_filters_tcp_proxy>` closes a connection because the node is
+  // unhealthy or could not be reached, the client then sees what it would see from a dead node
+  // it connected to directly. Drivers tell the two apart: gocql gives up on a host at once
+  // after a reset or a refused connection, and retries for three seconds after an orderly
+  // close in the middle of the handshake.
+  bool reset_until_upstream_responds = 9;
+}
+
+// Selects the requests that get an access log entry. All conditions that are set have to hold.
+message AccessLogOptions {
+  // Only requests that failed: the server answered with ``ERROR``, the filter answered itself, or
+  // no response arrived before the stream id was used again or the connection ended.
+  bool errors_only = 1;
+
+  // Only requests that took at least this long from the first byte of the request to the last
+  // byte of the response. Requests that got no response always qualify. ``EVENT`` frames never
+  // do.
+  google.protobuf.Duration min_duration = 2;
+
+  // Only one request in this many, counted per connection among those the other conditions let
+  // through. 0 and 1 log all of them.
+  uint32 sample_one_in = 3;
+}
+
+// How the Cassandra cluster is presented to drivers.
+//
+// Drivers read ``system.local``, ``system.peers`` and ``system.peers_v2`` and then connect to every
+// node listed there. In ``MIRRORED`` mode the filter rewrites those results, and the
+// ``TOPOLOGY_CHANGE`` and ``STATUS_CHANGE`` events, so that every node is advertised at an
+// endpoint of the proxy. Each node should have an address of its own there, all on one port,
+// next to a contact address that clients configure: every driver tells hosts apart by address.
+// The listener (or filter chain) for a node's endpoint has to route to that node only. Filter
+// chains with an equal ``Topology`` share what they learn about the cluster, so configure the same
+// message on the contact endpoint and on every node endpoint.
+//
+// The nodes are either listed (``static_nodes``) or taken from the endpoints of a cluster
+// (``endpoint_metadata``), so that whatever fills that cluster (static configuration, DNS, EDS
+// from a file or a management server) decides which nodes clients see. See :ref:`the filter
+// documentation <config_network_filters_cql_proxy_discovery>`.
+// [#next-free-field: 12]
+message Topology {
+  enum Mode {
+    // ``system.local``, ``system.peers``, ``system.peers_v2`` and topology events pass through
+    // unchanged.
+    PASSTHROUGH = 0;
+
+    // Every node is advertised at the endpoint configured for it, with its real tokens, host
+    // id, data center and rack. Nodes that are not listed are hidden from clients.
+    MIRRORED = 1;
+
+    // [#not-implemented-hide:] A single node is advertised at the contact endpoint.
+    COLLAPSED = 2;
+  }
+
+  // Which address a ``TOPOLOGY_CHANGE`` or ``STATUS_CHANGE`` event for a visible node carries.
+  enum EventAddressMode {
+    // Decided per connection from the ``DRIVER_NAME`` of its ``STARTUP``: ``KEEP_ORIGINAL`` if
+    // the name contains ``gocql``, ``REWRITE`` otherwise. The name is only a hint: a client can
+    // send anything, and a fork of a driver may report another name. Where the drivers are
+    // known, set the mode.
+    BY_DRIVER = 0;
+
+    // The node's advertised address and port, the values ``system.peers_v2`` is rewritten to.
+    // Right for drivers that match events against the native address they read (the Python,
+    // Java and Node.js drivers).
+    REWRITE = 1;
+
+    // The address the node sent. Right for gocql, which matches events against the internode
+    // address (``peer`` / ``broadcast_address``), which is not rewritten.
+    KEEP_ORIGINAL = 2;
+  }
+
+  // What the internode address columns carry: ``peer`` in ``system.peers`` and
+  // ``system.peers_v2``, ``broadcast_address`` in ``system.local``.
+  enum InternodeAddressMode {
+    // Decided per connection from the ``DRIVER_NAME`` of its ``STARTUP``: ``INTERNODE_ADVERTISE``
+    // if the name contains ``gocql``, ``INTERNODE_KEEP`` otherwise. The name is only a hint;
+    // where the drivers are known, set the mode.
+    INTERNODE_BY_DRIVER = 0;
+
+    // The node's real internode address. Right for every driver but gocql. The Java driver
+    // sends ``peer`` back to Cassandra as a key.
+    INTERNODE_KEEP = 1;
+
+    // The node's advertised address. For gocql, which keys its hosts by these columns and
+    // marks a host down by the address it connects to: with the real address there it never
+    // notices by itself that a node is gone. It takes effect only when every node has an
+    // advertised address of its own; events then carry the advertised address whatever
+    // ``event_address_mode`` says. A read of ``system.peers`` or ``system.peers_v2`` with a
+    // ``WHERE`` clause is answered with an ``Invalid`` error on such a connection, because the
+    // key the client has is not an address Cassandra knows. gocql sends no such statement.
+    INTERNODE_ADVERTISE = 2;
+  }
+
+  // One Cassandra node.
+  // [#next-free-field: 6]
+  message Node {
+    // The ``host_id`` of the node, a UUID in its canonical text form.
+    string host_id = 1 [(validate.rules).string = {min_len: 1}];
+
+    // The address clients are told to reach this node at (IPv4 or IPv6, no host names): an
+    // address of the proxy that routes to this node and to no other. No two nodes may have the
+    // same address and port.
+    string address = 2 [(validate.rules).string = {min_len: 1}];
+
+    // The port clients are told to reach this node at. Normally the same for every node, and
+    // the same as ``contact_port``.
+    uint32 port = 3 [(validate.rules).uint32 = {lte: 65535 gte: 1}];
+
+    // The address the node itself reports for its native transport (``rpc_address`` /
+    // ``native_address``; IPv4 or IPv6, no host names). Optional. When given, events for the
+    // node can be rewritten before any client has read its ``system.peers_v2`` row, and a
+    // connection whose upstream host has this address knows from the start which node it
+    // reached.
+    string native_address = 4;
+
+    // The native transport port of the node. Zero matches any port.
+    uint32 native_port = 5 [(validate.rules).uint32 = {lte: 65535}];
+  }
+
+  // Nodes listed in the configuration.
+  message StaticNodes {
+    repeated Node nodes = 1 [(validate.rules).repeated = {min_items: 1}];
+  }
+
+  // Nodes taken from the endpoints of ``cluster``. An endpoint is a node if its metadata names a
+  // ``host_id`` and an advertised address; the endpoint's own address is the node's native
+  // address. Endpoints without that metadata are not visible to clients. When the endpoints
+  // change, so does what clients are shown. A set of endpoints that makes no usable map (two
+  // with one ``host_id`` or one advertised address and port, or one advertised at the contact
+  // endpoint) is not applied: the last usable map stays in place.
+  message EndpointMetadataNodes {
+    // The filter metadata namespace to read. Defaults to ``envoy.filters.network.cql_proxy``.
+    // With ``envoy.lb`` the same metadata can select the node's endpoint by subset load
+    // balancing.
+    string metadata_namespace = 1;
+
+    // The key holding the ``host_id`` of the node, a string. Defaults to ``host_id``.
+    string host_id_key = 2;
+
+    // The key holding the address clients are told to reach the node at, a string. Defaults to
+    // ``advertised_address``.
+    string address_key = 3;
+
+    // The key holding the port clients are told to reach the node at, a number or a string of
+    // digits. Defaults to ``advertised_port``. An endpoint without it is advertised on
+    // ``contact_port``.
+    string port_key = 4;
+  }
+
+  // Events the filter sends to clients itself. A client that has sent ``REGISTER`` for
+  // ``STATUS_CHANGE`` gets ``DOWN`` when a node of ``cluster`` becomes unhealthy (health
+  // checking, outlier detection or the discovery service says so) and ``UP`` when it is healthy
+  // again; one registered for ``TOPOLOGY_CHANGE`` gets ``NEW_NODE`` and ``REMOVED_NODE`` when a
+  // node enters or leaves the map. Cassandra reports a dead node only when its failure detector
+  // has convicted it, which takes many seconds. When the server's own event for the same change
+  // arrives later, it is not forwarded a second time.
+  message NodeEvents {
+    // Send no events. The health of the nodes is then only visible in the statistics.
+    bool disabled = 1;
+
+    // How long a change has to hold before clients are told. A node that goes away and comes
+    // back within this time causes no event. Defaults to 100 ms. Health checking has thresholds
+    // of its own, which are the better place to deal with a flapping node.
+    google.protobuf.Duration delay = 2 [(validate.rules).duration = {lte {seconds: 60}}];
+  }
+
+  Mode mode = 1 [(validate.rules).enum = {defined_only: true}];
+
+  // The address (IPv4 or IPv6, no host names) that clients configure as their contact point.
+  // Required in ``MIRRORED`` mode.
+  string contact_address = 2;
+
+  // The port clients configure with it. Required in ``MIRRORED`` mode. The contact address and
+  // port together must not be the endpoint of any node.
+  uint32 contact_port = 3 [(validate.rules).uint32 = {lte: 65535}];
+
+  // Where the nodes and their endpoints come from. Required in ``MIRRORED`` mode.
+  oneof node_source {
+    StaticNodes static_nodes = 4;
+
+    EndpointMetadataNodes endpoint_metadata = 5;
+  }
+
+  EventAddressMode event_address_mode = 6 [(validate.rules).enum = {defined_only: true}];
+
+  // Nodes may share an address and differ by port only, or use the contact address with a port
+  // of their own. The Python and Java drivers can work with that. gocql cannot: it tells hosts
+  // apart by address alone, so all such nodes become one host to it. Neither can the Node.js
+  // driver, which dials every node on the one port it was configured with. By default such a
+  // topology is accepted with a warning in the log. Set this to refuse it.
+  bool require_address_per_node = 7;
+
+  // The name of the cluster that has every Cassandra node as an endpoint. Required with
+  // ``endpoint_metadata``. With ``static_nodes`` it is optional and only says which nodes are
+  // healthy: an endpoint is the node whose ``native_address`` (and ``native_port``, if set) it
+  // has.
+  string cluster = 8;
+
+  // Used when ``cluster`` is set.
+  NodeEvents node_events = 9;
+
+  // Route by the address the client connected to. A connection whose local address and port
+  // are a node's advertised endpoint gets the dynamic metadata ``envoy.lb``: ``{<host_id_key>:
+  // <host_id>}``, which :ref:`tcp_proxy <config_network_filters_tcp_proxy>` hands to the load
+  // balancer; with :ref:`subset load balancing
+  // <envoy_v3_api_field_config.cluster.v3.Cluster.lb_subset_config>` on that key in ``cluster``
+  // the connection reaches that node and no other. A connection to the contact endpoint gets no
+  // metadata and is balanced. A connection to any other address is closed. With this, one
+  // listener on a wildcard address and one cluster serve every node, and a node that discovery
+  // adds needs no new listener. Do not set it where the address a client dialled is not the
+  // local address Envoy sees (address translation in front of Envoy): use a filter chain for
+  // each node there.
+  bool route_by_local_address = 10;
+
+  InternodeAddressMode internode_address_mode = 11 [(validate.rules).enum = {defined_only: true}];
+}
+
+// [#not-implemented-hide:] Constraints that requests have to satisfy.
+message Authorization {
+  enum Action {
+    // The request is forwarded.
+    ALLOW = 0;
+
+    // The request is answered with an ``Unauthorized`` error and is not forwarded. The connection
+    // stays open.
+    DENY = 1;
+  }
+
+  // What happens to a request of a principal that no policy matches.
+  Action default_action = 1 [(validate.rules).enum = {defined_only: true}];
+
+  // The policies, by name. The name is reported in statistics and access logs.
+  map<string, Policy> policies = 2;
+}
+
+// [#not-implemented-hide:] The constraints of a set of principals.
+message Policy {
+  // The principals this policy applies to. A connection matching any of them is subject to the
+  // constraints.
+  repeated Principal principals = 1 [(validate.rules).repeated = {min_items: 1}];
+
+  // What the principals may do.
+  repeated Constraint constraints = 2;
+}
+
+// [#not-implemented-hide:] Identifies a client connection.
+message Principal {
+  // The identity presented in the client certificate of the downstream connection.
+  message Authenticated {
+    // The name of the principal, for example a SPIFFE ID.
+    type.matcher.v3.StringMatcher principal_name = 1 [(validate.rules).message = {required: true}];
+  }
+
+  oneof identifier {
+    option (validate.required) = true;
+
+    // The Cassandra role the connection authenticated as. It is taken from the SASL PLAIN token
+    // and trusted only after the server answered ``AUTH_SUCCESS``.
+    type.matcher.v3.StringMatcher cql_role = 1;
+
+    Authenticated authenticated = 2;
+  }
+}
+
+// [#not-implemented-hide:] What a principal may do with one table.
+// [#next-free-field: 6]
+message Constraint {
+  enum Operation {
+    OPERATION_UNSPECIFIED = 0;
+    SELECT = 1;
+    INSERT = 2;
+    UPDATE = 3;
+    DELETE = 4;
+  }
+
+  string keyspace = 1 [(validate.rules).string = {min_len: 1}];
+
+  string table = 2 [(validate.rules).string = {min_len: 1}];
+
+  // The operations that are allowed. Empty means all of them.
+  repeated Operation operations = 3
+      [(validate.rules).repeated = {items {enum {defined_only: true}}}];
+
+  // The values each partition key column may take, by column name.
+  map<string, type.matcher.v3.StringMatcher> partition_key = 4;
+
+  // Deny statements that do not restrict every partition key column to a set of values.
+  bool require_partition_key = 5;
+}
+
+// [#not-implemented-hide:] Development switches.
+message Experimental {
+  // If not empty, a ``QUERY`` whose statement text contains this string is not forwarded. The
+  // filter answers it with an ``Unauthorized`` error on the same stream and keeps the connection
+  // open. The filter then takes ownership of the request byte stream and writes it again frame by
+  // frame instead of passing the received buffers on.
+  string reject_query_substring = 1;
+
+  // Take ownership of the request byte stream even when nothing is rejected.
+  bool rebuild_requests = 2;
+
+  // Take ownership of the response byte stream and write it again frame by frame.
+  bool rebuild_responses = 3;
+}

@@ -1,0 +1,554 @@
+# Seed statements for parser_fuzz, one per line (\n stands for a newline).
+# Taken from the hand-written test tables; see make_corpus.py.
+SELECT * FROM t
+SELECT t
+select * from t;
+SELECT * FROM t;;;
+SELECT a, b FROM ks.t WHERE k = 'acme'
+SELECT ks.t {k='acme'}
+SELECT * FROM t WHERE k = ?
+SELECT t {k=?0} markers=1
+SELECT * FROM t WHERE k = :tenant
+SELECT t {k=:tenant@0} markers=1
+SELECT * FROM t WHERE k = 42 AND c = -7
+SELECT t {k=42, c=-7}
+SELECT * FROM t WHERE k = 11111111-2222-3333-4444-555555555555
+SELECT t {k=11111111-2222-3333-4444-555555555555}
+SELECT * FROM t WHERE k = ABCDEF01-2222-3333-4444-555555555555
+SELECT t {k=ABCDEF01-2222-3333-4444-555555555555}
+SELECT * FROM t WHERE k = true AND b = 0xCAFE AND f = 1.5 AND d = 1h30m
+SELECT t {k=true, b=0xCAFE, f=1.5, d=1h30m}
+SELECT JSON * FROM t WHERE k = 1
+SELECT t {k=1} +json
+SELECT DISTINCT k FROM t
+SELECT t +distinct
+SELECT JSON DISTINCT k FROM t
+SELECT t +json +distinct
+SELECT json FROM t
+SELECT json, distinct FROM t
+SELECT count(*) FROM t WHERE k = 1 LIMIT 10
+SELECT t {k=1}
+SELECT * FROM t WHERE k = 1 ORDER BY c DESC, d ASC LIMIT ?
+SELECT t {k=1} markers=1
+SELECT * FROM t WHERE k = 1 PER PARTITION LIMIT 2 LIMIT 10 ALLOW FILTERING
+SELECT t {k=1} +filtering
+SELECT * FROM t PER PARTITION LIMIT :pp LIMIT :l
+SELECT t markers=2
+SELECT k, max(v) FROM t WHERE k = 1 GROUP BY k, c ORDER BY c LIMIT 3
+SELECT k FROM t GROUP BY k
+SELECT a AS x, writetime(b), ttl(c), CAST(d AS text), e.f, g[1], h[1..2] FROM t
+SELECT a + b * 2, -c, (int) 3, [1, 2], {1: 'a'}, {x: 1}, (a, b) FROM t
+SELECT toJson(v), token(k), system.now() FROM t
+SELECT * FROM t ORDER BY v ANN OF [0.1, 0.2, 0.3] LIMIT 5
+SELECT * FROM t WHERE k = 1 ORDER BY v ANN OF ? LIMIT 5
+SELECT similarity_cosine(v, [1.0, 2.0]) FROM t
+SELECT * FROM t WHERE k IN ('a', 'b')
+SELECT t {k IN ('a','b')}
+SELECT * FROM t WHERE k IN (?, ?)
+SELECT t {k IN (?0,?1)} markers=2
+SELECT * FROM t WHERE k IN ('a', ?, :n)
+SELECT t {k IN ('a',?0,:n@1)} markers=2
+SELECT * FROM t WHERE k IN ?
+SELECT t {k IN ?0} markers=1
+SELECT * FROM t WHERE k IN :keys
+SELECT t {k IN :keys@0} markers=1
+SELECT * FROM t WHERE k IN ()
+SELECT t {k IN ()}
+SELECT * FROM t WHERE k IN ('a')
+SELECT t {k IN ('a')}
+SELECT * FROM t WHERE k IN ('a', lower('B'))
+SELECT t {k:expr}
+SELECT * FROM t WHERE k IN ('a', null)
+SELECT * FROM t WHERE k1 = 'a' AND k2 IN (1, 2) AND c IN ?
+SELECT t {k1='a', k2 IN (1,2), c IN ?0} markers=1
+DELETE FROM t WHERE k IN ('a', 'b')
+DELETE t {k IN ('a','b')}
+UPDATE t SET v = 1 WHERE k IN (?, ?)
+UPDATE t {k IN (?0,?1)} markers=2
+SELECT * FROM t WHERE (a, b) IN ((1, 2), (3, 4))
+SELECT t {a:multi, b:multi}
+SELECT * FROM t WHERE (a, b) IN ?
+SELECT t {a:multi, b:multi} markers=1
+SELECT * FROM t WHERE (a, b) IN (?, ?)
+SELECT t {a:multi, b:multi} markers=2
+SELECT * FROM t WHERE (a, b) IN ()
+SELECT * FROM t WHERE (a, b) = (1, 2)
+SELECT * FROM t WHERE (a, b) >= ?
+SELECT * FROM t WHERE (a) IN ((1))
+SELECT t {a:multi}
+SELECT * FROM t WHERE k = 'a' AND k = 'b'
+SELECT t {k='a', k='b'}
+SELECT * FROM t WHERE k = 'a' AND k IN ('a', 'evil')
+SELECT t {k='a', k IN ('a','evil')}
+SELECT * FROM t WHERE v > 5 ALLOW FILTERING
+SELECT t {v:range} +filtering
+SELECT * FROM t WHERE k >= 'a' AND k < 'b'
+SELECT t {k:range, k:range}
+SELECT * FROM t WHERE k != 'a'
+SELECT t {k:range}
+SELECT * FROM t WHERE token(k) > token('acme')
+SELECT t {k:token} +token
+SELECT * FROM t WHERE token(k1, k2) >= ? AND token(k1, k2) < ?
+SELECT t {k1:token, k2:token, k1:token, k2:token} +token markers=2
+SELECT * FROM t WHERE token(k) = token('acme')
+SELECT * FROM t WHERE TOKEN(k) > -9223372036854775808 LIMIT 100
+SELECT * FROM t WHERE k = token('x')
+SELECT * FROM users WHERE email = ?
+SELECT users {email=?0} markers=1
+SELECT * FROM t WHERE tags CONTAINS 'x'
+SELECT t {tags:contains}
+SELECT * FROM t WHERE m CONTAINS KEY ?
+SELECT t {m:contains} markers=1
+SELECT * FROM t WHERE m['k'] = 'v'
+SELECT t {m:element}
+SELECT * FROM t WHERE name LIKE 'a%'
+SELECT t {name:like}
+SELECT * FROM t WHERE expr(my_idx, 'query')
+SELECT t +expr
+SELECT * FROM t WHERE k = 'a' AND expr(my_idx, ?)
+SELECT t {k='a'} +expr markers=1
+SELECT * FROM t WHERE v IS NOT NULL
+SELECT t {v:notnull}
+SELECT * FROM t WHERE k = now()
+SELECT * FROM t WHERE k = 1 + 1
+SELECT * FROM t WHERE k = - 1
+SELECT * FROM t WHERE k = (text) 'acme'
+SELECT * FROM t WHERE k = (int) ?
+SELECT t {k:expr} markers=1
+SELECT * FROM t WHERE k = CAST(1 AS bigint)
+SELECT * FROM t WHERE k = null
+SELECT * FROM t WHERE k = (1, 'a')
+SELECT * FROM t WHERE k = {'a': 1}
+SELECT * FROM t WHERE k = [1, 2]
+SELECT * FROM t WHERE k = {a: 1, b: 'x'}
+SELECT * FROM t WHERE k = ks.fn(1, ?, 'x')
+SELECT * FROM t WHERE k = NaN AND j = -Infinity
+SELECT t {k=NaN, j=-Infinity}
+SELECT * FROM t WHERE (k = 'a') AND ((c > 1))
+SELECT t {k='a', c:range}
+INSERT INTO t (k, v) VALUES ('acme', 1)
+INSERT t {k='acme', v=1}
+INSERT INTO ks.t (k, v) VALUES (?, ?)
+INSERT ks.t {k=?0, v=?1} markers=2
+INSERT INTO t (k, v) VALUES (:k, :v) USING TTL :ttl AND TIMESTAMP ?
+INSERT t {k=:k@0, v=:v@1} markers=4
+INSERT INTO t (k, v) VALUES (uuid(), {'a': ?})
+INSERT t {k:expr, v:expr} markers=1
+INSERT INTO t (k, v) VALUES (?, [?, ?]) USING TTL 60
+INSERT t {k=?0, v:expr} markers=3
+UPDATE t SET v = 1 WHERE k = 'a'
+UPDATE t {k='a'}
+UPDATE t USING TTL ? SET v = ? WHERE k = ?
+UPDATE t {k=?2} markers=3
+UPDATE t USING TIMESTAMP 1 AND TTL 2 SET a = 1, b = b + 1, c = c - ?, d = d -1 WHERE k = ?
+UPDATE t {k=?1} markers=2
+UPDATE t SET l = [?] + l, s = s + {?}, m[?] = ?, u.f = ?, n += ?, o -= 1 WHERE k = ?
+UPDATE t {k=?6} markers=7
+UPDATE t SET v = f(?) + 1, w = (int) ? WHERE k = :k
+UPDATE t {k=:k@2} markers=3
+DELETE FROM t WHERE k = 'a'
+DELETE t {k='a'}
+DELETE v, m['x'], u.f, l[?] FROM t USING TIMESTAMP ? WHERE k = ? AND c = ?
+DELETE t {k=?2, c=?3} markers=4
+TRUNCATE t
+TRUNCATE TABLE ks.t;
+TRUNCATE ks.t
+USE ks
+USE "MixedCase";
+USE MixedCase
+UPDATE t SET v = 1
+DELETE FROM t
+INSERT INTO t (a, b) VALUES (1)
+INSERT INTO t (a) VALUES (1, 2)
+INSERT INTO t (k, v) VALUES (?, ?) IF NOT EXISTS
+INSERT t {k=?0, v=?1} +lwt markers=2
+INSERT INTO t (k) VALUES (1) IF NOT EXISTS USING TTL 10
+INSERT t {k=1} +lwt
+UPDATE t SET v = ? WHERE k = ? IF EXISTS
+UPDATE t {k=?1} +lwt markers=2
+UPDATE t SET v = ? WHERE k = ? IF v = ?
+UPDATE t {k=?1} +lwt markers=3
+UPDATE t SET v = 1 WHERE k = 'a' IF v = 2 AND w != 3 AND x IN (1, 2) AND y IN ? AND z > ?
+UPDATE t {k='a'} +lwt markers=2
+UPDATE t SET v = 1 WHERE k = 'a' IF m['x'] = 1 AND u.f IN (1, ?) AND l CONTAINS 3 AND m CONTAINS KEY 'q'
+UPDATE t {k='a'} +lwt markers=1
+UPDATE t SET v = 1 WHERE k = 'a' IF exists = 1
+UPDATE t {k='a'} +lwt
+DELETE FROM t WHERE k = ? IF EXISTS
+DELETE t {k=?0} +lwt markers=1
+DELETE v FROM t WHERE k = ? IF v = 'x'
+UPDATE t SET v = 1 WHERE c = 1 IF k = 'acme'
+UPDATE t {c=1} +lwt
+BEGIN BATCH UPDATE t SET v = 1 WHERE k = 1 IF v = 0; INSERT INTO t (k) VALUES (2) APPLY BATCH
+SELECT * FROM t WHERE k = 1 IF EXISTS
+INSERT INTO t (k) VALUES (1) IF EXISTS
+UPDATE t SET v = 1 WHERE k = 1 IF EXISTS
+BEGIN BATCH UPDATE t SET v = 1 WHERE k = 1 IF v = 0 APPLY BATCH
+UPDATE t SET v = 1 WHERE k = 1
+BEGIN BATCH APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES ('x') APPLY BATCH;
+BEGIN UNLOGGED BATCH INSERT INTO a (k) VALUES (?); UPDATE ks.b SET v = ? WHERE k = ?; 
+DELETE FROM "C" WHERE k = ? APPLY BATCH
+BEGIN COUNTER BATCH UPDATE c SET n = n + 1 WHERE k = 'a' UPDATE c SET n = n + ? WHERE k = 'b' APPLY BATCH
+BEGIN BATCH USING TIMESTAMP ? INSERT INTO a (k) VALUES (?) USING TTL ? APPLY BATCH
+begin batch insert into a (k) values (1); insert into b (k) values (2); apply batch
+BEGIN BATCH SELECT * FROM t APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES (1); TRUNCATE b; APPLY BATCH
+BEGIN BATCH BEGIN BATCH APPLY BATCH APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES (1)
+BEGIN BATCH INSERT INTO a (k) VALUES (1);; APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES (1) APPLY BATCH; DROP TABLE a
+BEGIN BATCH INSERT INTO a (k) VALUES (1); UPDATE b SET WHERE APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES (1); DELETE FROM b WHERE k = 2 APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES (1); DELETE FROM b APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES (1) INSERT INTO a (k) VALUES (2) APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES (1) INSERT INTO a (k) VALUES (2) 
+INSERT INTO a (k) VALUES (3) APPLY BATCH
+INSERT INTO t JSON '{"k": "acme", "v": 1}'
+INSERT t json='{"k": "acme", "v": 1}' +json
+INSERT INTO t JSON ?
+INSERT t json=?0 +json markers=1
+INSERT INTO t JSON :doc DEFAULT UNSET IF NOT EXISTS USING TTL ?
+INSERT t json=:doc@0 +lwt +json markers=2
+INSERT INTO t JSON '{}' DEFAULT NULL
+INSERT t json='{}' +json
+INSERT INTO t JSON $${"k": "it's"}$$
+INSERT t json='{"k": "it's"}' +json
+INSERT INTO json (k) VALUES (1)
+INSERT json {k=1}
+INSERT INTO json JSON ?
+INSERT json json=?0 +json markers=1
+INSERT INTO t JSON 1
+INSERT INTO t JSON '{}' DEFAULT 1
+SELECT * FROM KS.Tbl WHERE Key = 1
+SELECT ks.tbl {key=1}
+SELECT * FROM "KS"."Tbl" WHERE "Key" = 1
+SELECT KS.Tbl {Key=1}
+SELECT * FROM "ks".tBL WHERE "key" = 1 AND KEY = 2
+SELECT ks.tbl {key=1, key=2}
+SELECT * FROM "we""ird" WHERE "a""b" = 1
+SELECT we"ird {a"b=1}
+SELECT * FROM "select" WHERE "from" = 1 AND "where" = 2
+SELECT select {from=1, where=2}
+SELECT * FROM "my table" WHERE "col;umn" = 'x'
+SELECT my table {col;umn='x'}
+SELECT * FROM t WHERE "" = 1
+SELECT t {=1}
+SELECT key, type, user, values, list, map FROM filtering.partition WHERE timestamp = 1 AND json = 2 AND ttl = 3
+SELECT filtering.partition {timestamp=1, json=2, ttl=3}
+INSERT INTO users (role, password, exists) VALUES ('a', 'b', true)
+INSERT users {role='a', password='b', exists=true}
+SELECT * FROM t WHERE group = 1 GROUP BY group
+SELECT t {group=1}
+SELECT * FROM table
+SELECT * FROM t WHERE token = 1
+SELECT * FROM ks.
+SELECT * FROM .t
+SELECT * FROM ks.t.u
+SELECT * FROM ""
+SELECT * FROM ?
+SELECT * FROM "T"
+SELECT T
+SELECT * FROM T
+SELECT * FROM ks.t
+SELECT t {k='a'}
+SELECT/**/*/**/FROM/**/t/**/WHERE/**/k/**/=/**/1
+SELECT * FROM t -- trailing\n WHERE k = 1
+SELECT * FROM t WHERE k=1AND c=2
+SELECT*FROM t WHERE k='a'AND c=2
+SELECT t {k='a', c=2}
+SELECT * FROM t WHERE k = 1 -- no newline
+SELECT * FROM t /* open
+SELECT * FROM t WHERE k = 'a'; DROP TABLE t
+SELECT * FROM t WHERE k = 'a'; SELECT * FROM secret
+SELECT * FROM t;;SELECT * FROM u
+USE ks; SELECT * FROM t
+DROP TABLE a; DROP TABLE b
+CREATE TABLE a (k int PRIMARY KEY); DROP KEYSPACE prod
+TRUNCATE a b
+SELECT * FROM t WHERE k = 'x'' FROM secret WHERE k = ''y'
+SELECT t {k='x' FROM secret WHERE k = 'y'}
+SELECT * FROM t WHERE k = $$a' FROM secret; --$$
+SELECT t {k='a' FROM secret; --'}
+SELECT 'FROM secret' FROM t
+SELECT "FROM secret" FROM t
+SELECT /* FROM secret */ * FROM t
+SELECT * -- FROM secret\n FROM t
+SELECT * FROM t /* WHERE k = 'acme' */
+SELECT * FROM t -- WHERE k = 'acme'\n
+SELECT * FROM t WHERE k = 'acme' /* ' OR k = 'evil */
+SELECT t {k='acme'}
+SELECT * FROM t WHERE k = '/*' AND c = '*/'
+SELECT t {k='/*', c='*/'}
+SELECT * FROM t WHERE k = '--' AND c = 1
+SELECT t {k='--', c=1}
+SELECT * FROM t WHERE k = 'a' /* /* nested */ AND c = 1 */
+SELECT * FROM t -- /* \n WHERE k = 1 -- */\n
+SELECT * FROM t WHERE k = $$ $ $$ AND c = 1
+SELECT t {k=' $ ', c=1}
+SELECT * FROM t WHERE k = $$a$$$$b$$
+SELECT * FROM t WHERE k = 'acme
+SELECT * FROM t WHERE k = $$acme$
+SELECT * FROM "t
+SELECT * FROM t WHERE k = 'a' AND "c = 1
+SELECT * FROM t WHERE k = 'a\' AND c = 'b'
+SELECT t {k='a\', c='b'}
+SELECT * FROM t WHERE k = 'a\'' OR k = ''b'
+SELECT t {k='a\' OR k = 'b'}
+SELECT f(a, 'FROM x') FROM t
+SELECT (FROM secret) FROM t
+SELECT * FROM t WHERE k = 'acme' OR k = 'evil'
+SELECT * FROM t WHERE k = 'acme' AND NOT k = 'acme'
+SELECT * FROM t WHERE k = 'acme' UNION SELECT * FROM secret
+SELECT * FROM t, secret WHERE k = 'acme'
+SELECT * FROM t JOIN secret
+SELECT * FROM t AS x WHERE k = 1
+SELECT * FROM (SELECT * FROM secret)
+SELECT * FROM t WHERE k IN (SELECT k FROM secret)
+SELECT * FROM t WHERE k = 'acme' AND
+SELECT * FROM t WHERE k BETWEEN 'a' AND 'z'
+SELECT * FROM t WHERE k NOT IN ('a')
+SELECT ?, :a, f(?), {?: ?}, [?], (int) ? FROM t WHERE k = ?
+SELECT t {k=?7} markers=8
+SELECT {'a': ?}, {x: :y} FROM t WHERE k = ?
+SELECT t {k=?2} markers=3
+SELECT * FROM t WHERE c IN (?, ?) AND m[?] = ? AND k = ? LIMIT ?
+SELECT t {c IN (?0,?1), m:element, k=?4} markers=6
+SELECT * FROM t WHERE k = '?' AND c = ':x' AND d = ?
+SELECT t {k='?', c=':x', d=?0} markers=1
+SELECT * FROM t /* ? */ WHERE k = ? -- ?\n
+SELECT {(a) : b} FROM t WHERE k = ?
+SELECT * FROM t WHERE k = {('x') : y()}
+SELECT expr(a) FROM t
+SELECT
+SELECT *
+SELECT * FROM
+SELECT FROM t
+SELECT * FROM t WHERE
+SELECT * FROM t WHERE k
+SELECT * FROM t WHERE k =
+SELECT * FROM t WHERE k = = 1
+SELECT * FROM t WHERE k = 1 2
+SELECT * FROM t WHERE k = abc
+SELECT * FROM t WHERE k IN (1, 2
+SELECT * FROM t WHERE k IN 1
+SELECT * FROM t WHERE (k = 1
+SELECT * FROM t WHERE k = 1)
+SELECT * FROM t WHERE k = f(
+SELECT * FROM t WHERE k = {1: 2, 3}
+SELECT * FROM t WHERE k = [1, 2}
+SELECT * FROM t LIMIT
+SELECT * FROM t LIMIT 'x'
+SELECT * FROM t ALLOW
+SELECT * FROM t ALLOW FILTERING LIMIT 1
+SELECT * FROM t WHERE k = 1 WHERE c = 2
+SELECT (a FROM t
+SELECT a) FROM t
+SELECT [a) FROM t
+SELECT a = 1 FROM t
+INSERT t (k) VALUES (1)
+INSERT INTO t VALUES (1)
+INSERT INTO t (k) VALUES
+INSERT INTO t () VALUES ()
+UPDATE
+UPDATE t WHERE k = 1
+UPDATE t SET WHERE k = 1
+UPDATE t SET v = WHERE k = 1
+UPDATE t SET v = w WHERE k = 1
+DELETE t WHERE k = 1
+DELETE FROM WHERE k = 1
+BEGIN
+BEGIN BATCH
+USE
+USE ks.t
+USE 'ks'
+CREATE
+CREATE TABLE
+DROP
+DROP TABLE IF t
+SELECT * FROM t WHERE k = 1 @
+SELECT * FROM t WHERE k = 1 #comment
+SELECT * FROM t WHERE k = `a`
+SELECT * FROM t WHERE k = 1 & 2
+SELECT * FROM t WHERE k = 1abc
+SELECT * FROM t WHERE k = 0xZZ
+SELECT * FROM t WHERE k = 11111111-2222-3333-4444-5555555555556
+SELECT * FROM """t"
+CREATE KEYSPACE ks WITH replication = {'class': 'SimpleStrategy', 'replication_factor': 1}
+CREATE KEYSPACE IF NOT EXISTS "Ks" WITH replication = {'class': 'NetworkTopologyStrategy'} AND durable_writes = false;
+ALTER KEYSPACE ks WITH durable_writes = true
+DROP KEYSPACE IF EXISTS ks
+CREATE TABLE ks.t (k text, c int, v vector<float, 3>, m map<text, frozen<list<int>>>, PRIMARY KEY ((k), c)) 
+CREATE TABLE IF NOT EXISTS t (k int PRIMARY KEY)
+CREATE COLUMNFAMILY t (k int PRIMARY KEY)
+ALTER TABLE ks.t ADD v2 text
+ALTER TABLE IF EXISTS t DROP v
+ALTER TABLE t WITH gc_grace_seconds = 0
+DROP TABLE ks.t;
+DROP COLUMNFAMILY IF EXISTS t
+CREATE INDEX idx ON ks.t (v)
+CREATE INDEX ON t (v)
+CREATE INDEX IF NOT EXISTS ON t (keys(m))
+CREATE CUSTOM INDEX idx ON t (v) USING 'StorageAttachedIndex' WITH OPTIONS = {'similarity_function': 'cosine'}
+DROP INDEX ks.idx
+DROP INDEX IF EXISTS idx
+CREATE MATERIALIZED VIEW ks.v AS SELECT * FROM ks.t WHERE k IS NOT NULL AND c IS NOT NULL PRIMARY KEY (c, k)
+CREATE MATERIALIZED VIEW IF NOT EXISTS v AS SELECT a, b FROM t WHERE a IS NOT NULL PRIMARY KEY (a) WITH comment = 'x'
+ALTER MATERIALIZED VIEW ks.v WITH comment = 'y'
+DROP MATERIALIZED VIEW IF EXISTS v
+CREATE TYPE ks.addr (street text, zip int)
+ALTER TYPE addr ADD country text
+DROP TYPE IF EXISTS ks.addr
+CREATE OR REPLACE FUNCTION ks.f (a int) RETURNS NULL ON NULL INPUT RETURNS int LANGUAGE java AS $$return a; // ; DROP$$
+CREATE FUNCTION IF NOT EXISTS f (a int) CALLED ON NULL INPUT RETURNS int LANGUAGE java AS 'return a;'
+DROP FUNCTION ks.f (int)
+CREATE AGGREGATE ks.agg (int) SFUNC f STYPE int INITCOND 0
+DROP AGGREGATE IF EXISTS agg
+CREATE TRIGGER trg ON ks.t USING 'org.example.Trigger'
+DROP TRIGGER IF EXISTS trg ON t
+CREATE ROLE bob WITH PASSWORD = 'x' AND LOGIN = true
+CREATE ROLE IF NOT EXISTS 'bob@example.com' WITH SUPERUSER = true
+CREATE USER alice WITH PASSWORD 'x' SUPERUSER
+ALTER ROLE bob WITH PASSWORD = 'y'
+ALTER USER alice WITH PASSWORD 'y'
+DROP ROLE IF EXISTS bob
+DROP USER alice
+GRANT SELECT ON ks.t TO bob
+GRANT ks.t
+GRANT SELECT, MODIFY ON TABLE t TO bob
+GRANT t
+GRANT ALL PERMISSIONS ON KEYSPACE ks TO bob
+GRANT ks
+GRANT ALL ON ALL KEYSPACES TO bob
+GRANT
+GRANT EXECUTE ON FUNCTION ks.f(int) TO bob
+GRANT admin TO bob
+REVOKE MODIFY ON ks.t FROM bob
+REVOKE ks.t
+REVOKE admin FROM bob
+REVOKE
+LIST ROLES
+LIST
+LIST ALL PERMISSIONS OF bob
+LIST USERS;
+DESC TABLE ks.t
+ADD IDENTITY 'spiffe://x' TO ROLE bob
+DROP IDENTITY 'spiffe://x'
+CREATE SOMETHING x
+ALTER SOMETHING x
+CREATE TABLE ks.t (k int PRIMARY KEY) WITH comment = 'unterminated
+CREATE MATERIALIZED VIEW v AS SELECT * WHERE k = 1
+SELECT * FROM t WHERE k = 1
+SELECT * FROM t WHERE k = 1 AND c = 2
+SELECT * FROM t WHERE k = 
+SELECT * FROM t WHERE k = (
+SELECT * FROM t WHERE 
+SELECT 
+UPDATE t SET v = 
+INSERT INTO t (k) VALUES (
+SELECT * FROM t WHERE k IN (?
+SELECT * FROM t WHERE k IN (1
+select list
+SELECT a
+BEGIN BATCH 
+INSERT INTO t (k) VALUES (1);
+SELECT * FROM t WHERE k = '
+SELECT * FROM t WHERE k = (a<
+SELECT * FROM t WHERE k = $$
+UPDATE t SET a = 1
+SeLeCt fRoM key Tables columnfamily foo
+add
+alter
+begin
+create
+delete
+desc
+drop
+grant
+insert
+revoke
+select
+truncate
+update
+use
+SELECT * FROM 
+SELECT * FROM "
+list
+SELECT * FROM t WHERE tenant_id = 'acme'
+SELECT * FROM t WHERE tenant_id = 'acme' AND c > 5 ORDER BY c LIMIT 3
+SELECT * FROM t WHERE tenant_id = ?
+SELECT * FROM t WHERE tenant_id = :t
+SELECT ?, f(?) FROM t WHERE c = ? AND tenant_id = ? LIMIT ?
+UPDATE t USING TTL ? SET v = ? WHERE tenant_id = ? IF v = ?
+INSERT INTO t (v, tenant_id, w) VALUES (?, ?, ?)
+INSERT INTO t (tenant_id, v) VALUES ('acme', ?)
+DELETE FROM t WHERE tenant_id = 'acme' AND c = ?
+SELECT * FROM t WHERE order_id = ? AND tenant_id = 'acme'
+SELECT * FROM t WHERE order_id = 2 AND tenant_id = ?
+SELECT * FROM t WHERE "Tenant_Id" = 'acme'
+SELECT * FROM t WHERE TENANT_ID = 'acme'
+SELECT * FROM t WHERE "tenant_id" = 'acme'
+SELECT * FROM t WHERE tenant_id IN ('acme', 'initech')
+SELECT * FROM t WHERE tenant_id IN ('acme', 'evil')
+SELECT * FROM t WHERE tenant_id IN (?, ?)
+SELECT * FROM t WHERE tenant_id IN ('acme', ?)
+SELECT * FROM t WHERE tenant_id IN ?
+SELECT * FROM t WHERE tenant_id IN :ts
+SELECT * FROM t WHERE tenant_id IN ()
+SELECT * FROM t WHERE tenant_id = 'acme' AND order_id IN (1, 2, ?)
+SELECT * FROM t WHERE tenant_id IN ('acme', lower('EVIL'))
+SELECT * FROM t WHERE (tenant_id, order_id) IN (('acme', 1))
+SELECT * FROM t WHERE (tenant_id) = ('acme')
+SELECT * FROM t WHERE tenant_id = 'acme' AND tenant_id = 'evil'
+SELECT * FROM t WHERE tenant_id = 'acme' AND tenant_id IN ('acme', 'evil')
+SELECT * FROM t WHERE tenant_id = 'acme' AND tenant_id IN ?
+SELECT * FROM t WHERE tenant_id IN ? AND tenant_id = 'acme'
+SELECT * FROM t WHERE tenant_id = 'acme' AND tenant_id > 'a'
+SELECT * FROM t LIMIT 10
+SELECT * FROM t WHERE c = 1 ALLOW FILTERING
+SELECT * FROM t WHERE email = 'a@b' 
+SELECT * FROM t WHERE token(tenant_id) > 0
+SELECT * FROM t WHERE token(tenant_id) = token('acme')
+SELECT * FROM t WHERE token(tenant_id) >= ? AND token(tenant_id) < ?
+SELECT * FROM t WHERE tenant_id > 'acme'
+SELECT * FROM t WHERE tenant_id >= 'acme' AND tenant_id <= 'acme'
+SELECT * FROM t WHERE tenant_id != 'evil'
+SELECT * FROM t WHERE tenant_id LIKE 'ac%'
+SELECT * FROM t WHERE tenant_id IS NOT NULL
+SELECT * FROM t WHERE tenant_id CONTAINS 'acme'
+SELECT * FROM t WHERE tenant_id['x'] = 'acme'
+SELECT * FROM t WHERE expr(idx, 'tenant_id:acme')
+SELECT * FROM t WHERE tenant_id = lower('ACME')
+SELECT * FROM t WHERE tenant_id = (text) 'acme'
+SELECT * FROM t WHERE tenant_id = null
+SELECT * FROM t ORDER BY v ANN OF [1.0, 2.0] LIMIT 3
+SELECT DISTINCT tenant_id FROM t
+SELECT 'acme' AS tenant_id FROM t
+UPDATE t SET tenant_id = 'acme' WHERE c = 1
+UPDATE t SET v = 1 WHERE c = 1 IF tenant_id = 'acme'
+INSERT INTO t (c, v) VALUES (1, 2)
+INSERT INTO t (tenant_id) VALUES (now())
+INSERT INTO t JSON '{"tenant_id": "acme"}'
+DROP TABLE t
+SELECT * FROM t WHERE order_id = 1
+SELECT * FROM t WHERE tenant_id = 'acme' AND order_id > 1
+SELECT * FROM t WHERE tenant_id = 'acme' AND token(tenant_id, order_id) > 1
+SELECT * FROM t WHERE tenant_id = 'acme' AND v > 5 ALLOW FILTERING
+SELECT * FROM t WHERE tenant_id = ? AND order_id = ?
+SELECT * FROM t WHERE tenant_id = 5
+SELECT * FROM t WHERE tenant_id = 'a' AND order_id = 'x'
+SELECT * FROM t WHERE tenant_id = 'a' AND order_id = 99999999999
+SELECT * FROM t WHERE tenant_id = :t AND order_id = :o
+SELECT * FROM t WHERE tenant_id = :T
+SELECT * FROM t WHERE tenant_id = :"T"
+BEGIN BATCH INSERT INTO a (tenant_id) VALUES ('acme'); UPDATE b SET v = 1 WHERE tenant_id = ?; 
+DELETE FROM c WHERE tenant_id IN ('acme', ?) APPLY BATCH
+BEGIN BATCH INSERT INTO a (tenant_id) VALUES ('acme'); 
+DELETE FROM a WHERE c = 1 APPLY BATCH
+BEGIN BATCH INSERT INTO a (k) VALUES (1); INSERT INTO ks.b (k) VALUES (2); 
+UPDATE "C" SET v = 1 WHERE k = 3 APPLY BATCH
+SELECT * FROM t WHERE tenant_id IN (?, ?) AND order_id = ?
+INSERT INTO t (v, tenant_id) VALUES (:a, :b)
+SELECT * FROM t WHERE tenant_id = 'acme' AND c = ?
+SELECT * FROM t WHERE tenant_id = ? OR 1 = 1
+SELECT * FROM t WHERE tenant_id = 'a' LIMIT ?

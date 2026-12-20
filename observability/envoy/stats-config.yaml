@@ -1,0 +1,52 @@
+# Envoy bootstrap additions for monitoring cql_proxy. Merge these top-level keys into the
+# bootstrap (next to `admin:` and `static_resources:`); nothing here is specific to a listener.
+#
+# Why it is needed: Envoy knows nothing about the names of a contrib filter, so without a tag
+# rule the stat prefix stays in the metric name. `cql.contact.request_total` is rendered by
+# /stats/prometheus as `envoy_cql_contact_request_total`, one metric family per listener, and
+# no dashboard or rule can be written once for all of them. With the rule below it becomes
+#   envoy_cql_request_total{cql_stat_prefix="contact"}
+# (observed with a stock Envoy v1.40.2 and a filter whose stats were rooted at `cql.<prefix>.`).
+#
+# The per-opcode and per-error-code name parts (request_query, error_code_overloaded,
+# request_execute_time, ...) are NOT turned into tags here, on purpose: a tag rule can only cut
+# text out of a name, and cutting `query_` out of `request_query_time` leaves `request_time`,
+# the name of the histogram over all requests, so sums would count every request twice. Those
+# families are folded into labels under new names when the metrics are scraped
+# (prometheus/scrape-config.yml, alloy/cql-proxy-metrics.alloy).
+stats_config:
+  stats_tags:
+  # cql.<stat_prefix>.<name> -> <name> with the tag cql_stat_prefix. The first group is removed
+  # from the name, the second is the value. A stat_prefix must not contain a dot: the prefix
+  # ends at the first one, as it does for Envoy's own `tcp.<stat_prefix>.` rule.
+  - tag_name: cql_stat_prefix
+    regex: '^cql\.((.*?)\.)'
+
+  # The latency histograms are in microseconds, and Envoy's default buckets (0.5, 1, 5, 10, 25,
+  # 50, 100, 250, 500, 1000, 2500, 5000, 10000, 30000, 60000, 300000, 600000, 1800000, 3600000)
+  # were chosen for milliseconds. Read as microseconds they stop at 3.6 s, below Cassandra's
+  # default request timeouts, and have only 30 ms, 60 ms and 300 ms between 10 ms and 600 ms,
+  # so a p99 in that range is an interpolation over a very wide bucket. These bounds run from
+  # 50 us to 30 s. The latency alert reads its objective from the bucket bounds, so an objective
+  # should be one of them (see prometheus/rules/cql-proxy.rules.yml).
+  histogram_bucket_settings:
+  - match:
+      safe_regex:
+        regex: '^cql\..*_time$'
+    buckets: [50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000,
+              1000000, 2500000, 5000000, 10000000, 30000000]
+
+# Per upstream host figures (the "Nodes" row of the dashboard). /stats/prometheus has cluster
+# totals only unless a cluster asks for per-endpoint stats; add this to every Cassandra cluster,
+# and above all to the contact cluster, which is the only one with more than one host:
+#
+#   clusters:
+#   - name: cassandra_contact
+#     track_cluster_stats:
+#       per_endpoint_stats: true
+#
+# It adds envoy_cluster_endpoint_{cx_active,cx_total,cx_connect_fail,healthy,...} with the labels
+# envoy_cluster_name and envoy_endpoint_address. Without it those panels are empty and the rest
+# works. A cluster's membership_healthy only differs from membership_total if the cluster has
+# health_checks or outlier_detection; the TLS examples in envoy/examples/ have health checks,
+# envoy/examples/envoy.yaml has not.

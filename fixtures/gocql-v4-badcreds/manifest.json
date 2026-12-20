@@ -1,0 +1,19 @@
+{
+  "pcap": "capture.pcap",
+  "port": 9042,
+  "connections": [
+    {
+      "name": "conn00",
+      "client": "172.30.42.1:42590",
+      "server": "172.30.42.11:9042",
+      "request_bytes": 156,
+      "response_bytes": 238,
+      "versions": [
+        4
+      ],
+      "v5_segments": false,
+      "request_frames": 3,
+      "response_frames": 3
+    }
+  ]
+}

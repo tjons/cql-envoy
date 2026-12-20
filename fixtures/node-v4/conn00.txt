@@ -1,0 +1,161 @@
+# request bytes=15361 frames=76
+> v4 s=     0 STARTUP        f=-   len=    141 CLIENT_ID=ce6440f6-4554-49f0-9e21-ab9e1c5619e7 CQL_VERSION=3.0.0 DRIVER_NAME=Apache Cassandra Node.js Driver DRIVER_VERSION=4.10.0
+> v4 s=     1 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v4 s=     1 OPTIONS        f=-   len=      0
+> v4 s=     1 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.local WHERE key='local'"
+> v4 s=     1 QUERY          f=-   len=     33 cl=ONE q="SELECT * FROM system.peers"
+> v4 s=     1 QUERY          f=-   len=     44 cl=ONE q="SELECT * FROM system_schema.keyspaces"
+> v4 s=     0 QUERY          f=-   len=     52 cl=ONE q="SELECT * FROM system_virtual_schema.keyspaces"
+> v4 s=     1 REGISTER       f=-   len=     49 TOPOLOGY_CHANGE,STATUS_CHANGE,SCHEMA_CHANGE
+> v4 s=     1 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+> v4 s=     1 QUERY          f=-   len=     52 cl=LOCAL_QUORUM q="DROP TABLE IF EXISTS line_items"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     0 QUERY          f=-   len=    165 cl=LOCAL_QUORUM q="CREATE TABLE line_items ( tenant_id text, order_id uuid, line int, sku text, qty int, PRIMARY KEY ((tenant_..."
+> v4 s=     1 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     1 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     1 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     1 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     1 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     1 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     1 QUERY          f=-   len=    124 cl=LOCAL_QUORUM q="CREATE TABLE page_views ( tenant_id text, day date, hits counter, PRIMARY KEY (tenant_id, day))"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.local"
+> v4 s=     0 QUERY          f=-   len=     46 cl=ONE q="SELECT schema_version FROM system.peers"
+> v4 s=     0 PREPARE        f=-   len=     87 q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)"
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     90 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     91 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 EXECUTE        f=-   len=     92 id=c3c18a4c8adb cl=LOCAL_QUORUM
+> v4 s=     0 QUERY          f=-   len=    163 cl=LOCAL_QUORUM q="INSERT INTO line_items (tenant_id, order_id, line, sku, qty) VALUES (?, ?, ?, ?, ?)"
+> v4 s=     0 PREPARE        f=-   len=     28 q="INSERT INTO users JSON ?"
+> v4 s=     0 PREPARE        f=-   len=     83 q="UPDATE line_items SET qty = ? WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v4 s=     0 PREPARE        f=-   len=     76 q="DELETE FROM line_items WHERE tenant_id = ? AND order_id = ? AND line = ?"
+> v4 s=     0 PREPARE        f=-   len=     78 q="SELECT line, sku, qty FROM line_items WHERE tenant_id = ? AND order_id = ?"
+> v4 s=     0 EXECUTE        f=-   len=     87 id=ed15864f52b5 cl=LOCAL_QUORUM
+> v4 s=     0 QUERY          f=-   len=    135 cl=LOCAL_QUORUM q="SELECT line, sku, qty FROM line_items WHERE tenant_id = 'acme' AND order_id = 11111111-1111-1111-1111-11111..."
+> v4 s=     0 PREPARE        f=-   len=     71 q="SELECT * FROM line_items WHERE tenant_id = ? AND order_id IN (?, ?)"
+> v4 s=     0 EXECUTE        f=-   len=     85 id=81f4fe5b06d6 cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     58 q="SELECT * FROM line_items WHERE qty > ? ALLOW FILTERING"
+> v4 s=     0 PREPARE        f=-   len=     73 q="SELECT * FROM line_items WHERE token(tenant_id, order_id) > ? LIMIT 5"
+> v4 s=     0 PREPARE        f=-   len=     39 q="SELECT * FROM users WHERE email = ?"
+> v4 s=     0 EXECUTE        f=-   len=     56 id=1458bf907e02 cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     41 q="SELECT JSON * FROM users WHERE id = ?"
+> v4 s=     0 EXECUTE        f=-   len=     57 id=dbb43a11d7f8 cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     42 q="UPDATE users SET name = ? WHERE id = ?"
+> v4 s=     0 BATCH          f=-   len=    291 type=UNLOGGED n=2 [qq] cl=LOCAL_QUORUM
+> v4 s=     0 BATCH          f=-   len=   9476 type=UNLOGGED n=20 [pppppppppppppppppppp] cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     70 q="INSERT INTO users (id, name, email) VALUES (?, ?, ?) IF NOT EXISTS"
+> v4 s=     0 PREPARE        f=-   len=     54 q="UPDATE users SET name = ? WHERE id = ? IF name = ?"
+> v4 s=     0 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 1 WHERE tenant_id = ? AND day = ?"
+> v4 s=     0 EXECUTE        f=-   len=     53 id=4cf71d3885d1 cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 2 WHERE tenant_id = ? AND day = ?"
+> v4 s=     0 PREPARE        f=-   len=     73 q="UPDATE page_views SET hits = hits + 3 WHERE tenant_id = ? AND day = ?"
+> v4 s=     0 PREPARE        f=-   len=     63 q="SELECT hits FROM page_views WHERE tenant_id = ? AND day = ?"
+> v4 s=     0 EXECUTE        f=-   len=     53 id=9c51f8314ca6 cl=LOCAL_QUORUM
+> v4 s=     0 PREPARE        f=-   len=     36 q="SELECT * FROM users WHERE id = ?"
+> v4 s=     0 QUERY          f=-   len=     97 cl=ONE q="SELECT * FROM system_traces.sessions WHERE session_id=29543540-f9d9-11f1-93d2-0ff7405dc740"
+> v4 s=     0 QUERY          f=-   len=     95 cl=ONE q="SELECT * FROM system_traces.events WHERE session_id=29543540-f9d9-11f1-93d2-0ff7405dc740"
+> v4 s=     0 QUERY          f=-   len=     83 cl=LOCAL_QUORUM q="SELECT * FROM no_such_table WHERE id = ?"
+> v4 s=     0 QUERY          f=-   len=     19 cl=ONE q="USE "system""
+> v4 s=     0 QUERY          f=-   len=     51 cl=LOCAL_QUORUM q="SELECT cluster_name FROM local"
+# response bytes=13299 frames=83
+< v4 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=     1 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v4 s=     1 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v4 s=     1 RESULT         f=-   len=   1082 Rows cols=20
+< v4 s=     1 RESULT         f=-   len=   1090 Rows cols=9
+< v4 s=     0 RESULT         f=-   len=    108 Rows cols=1
+< v4 s=     1 RESULT         f=-   len=    696 Rows cols=3
+< v4 s=     1 READY          f=-   len=      0
+< v4 s=     1 RESULT         f=-   len=     13 Set_keyspace testbed
+< v4 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v4 s=     1 RESULT         f=-   len=     41 Schema_change DROPPED TABLE testbed
+< v4 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v4 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v4 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v4 s=     0 RESULT         f=-   len=     41 Schema_change CREATED TABLE testbed
+< v4 s=     1 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     1 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=     1 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     1 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=     1 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     1 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v4 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v4 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v4 s=     1 RESULT         f=-   len=     41 Schema_change CREATED TABLE testbed
+< v4 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     89 Rows cols=1
+< v4 s=     0 RESULT         f=W   len=    574 Prepared id=c3c18a4c8adb warnings=1
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=     68 Prepared id=0ba658976a4f
+< v4 s=     0 RESULT         f=-   len=    107 Prepared id=59cba07fb3ef
+< v4 s=     0 RESULT         f=-   len=    100 Prepared id=ff013dc0a4d5
+< v4 s=     0 RESULT         f=-   len=    135 Prepared id=ed15864f52b5
+< v4 s=     0 RESULT         f=-   len=    163 Rows cols=3
+< v4 s=     0 RESULT         f=-   len=    332 Rows cols=3 has_more_pages
+< v4 s=     0 RESULT         f=-   len=    172 Prepared id=81f4fe5b06d6
+< v4 s=     0 RESULT         f=-   len=   1371 Rows cols=5
+< v4 s=     0 RESULT         f=-   len=    138 Prepared id=127b8cbe20cb
+< v4 s=     0 RESULT         f=-   len=    154 Prepared id=2e7b837cd06b
+< v4 s=     0 RESULT         f=-   len=    106 Prepared id=1458bf907e02
+< v4 s=     0 RESULT         f=-   len=    101 Rows cols=3
+< v4 s=     0 RESULT         f=-   len=     92 Prepared id=dbb43a11d7f8
+< v4 s=     0 RESULT         f=-   len=    135 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=     74 Prepared id=01888851a14c
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=W   len=    271 Void warnings=2
+< v4 s=     0 RESULT         f=-   len=     83 Prepared id=b007231d4140
+< v4 s=     0 RESULT         f=-   len=     82 Prepared id=8d4cb70ec906
+< v4 s=     0 RESULT         f=-   len=     85 Prepared id=4cf71d3885d1
+< v4 s=     0 RESULT         f=-   len=      4 Void
+< v4 s=     0 RESULT         f=-   len=     85 Prepared id=b87baa0f5129
+< v4 s=     0 RESULT         f=-   len=     85 Prepared id=74a1ac46fb81
+< v4 s=     0 RESULT         f=-   len=    114 Prepared id=9c51f8314ca6
+< v4 s=     0 RESULT         f=-   len=     57 Rows cols=1
+< v4 s=     0 RESULT         f=-   len=    105 Prepared id=1f449168b16a
+< v4 s=     0 RESULT         f=-   len=    483 Rows cols=9
+< v4 s=     0 RESULT         f=-   len=   2070 Rows cols=7
+< v4 s=     0 ERROR          f=-   len=     40 code=0x2200(Invalid) msg="table no_such_table does not exist"
+< v4 s=     0 RESULT         f=-   len=     12 Set_keyspace system
+< v4 s=     0 RESULT         f=-   len=     56 Rows cols=1

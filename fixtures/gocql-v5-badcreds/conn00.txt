@@ -1,0 +1,12 @@
+# request bytes=166 frames=3
+# note: switched to v5 segment framing after STARTUP (offset 119)
+# note: 1 segments (0 compressed), all CRCs valid
+> v5 s=     1 OPTIONS        f=-   len=      0
+> v5 s=    64 STARTUP        f=-   len=    101 CQL_VERSION=3.0.0 DRIVER_NAME=github.com/apache/cassandra-gocql-driver DRIVER_VERSION=v2.2.0
+> v5 s=   128 AUTH_RESPONSE  f=-   len=     28 token=<24 bytes, redacted>
+# response bytes=248 frames=3
+# note: switched to v5 segment framing after AUTHENTICATE (offset 169)
+# note: 1 segments (0 compressed), all CRCs valid
+< v5 s=     1 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=    64 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=   128 ERROR          f=-   len=     60 code=0x0100(Bad_credentials) msg="Provided username app_rw and/or password are incorrect"

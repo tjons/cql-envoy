@@ -1,0 +1,101 @@
+# request bytes=3787 frames=24
+# note: switched to v5 segment framing after STARTUP (offset 278)
+# note: 22 segments (18 compressed), all CRCs valid
+> v5 s=     0 OPTIONS        f=-   len=      0
+> v5 s=     0 STARTUP        f=-   len=    260 CLIENT_ID=461f8375-205b-4489-8518-2d30d9816c55 COMPRESSION=lz4 CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v5 s=     0 AUTH_RESPONSE  f=C   len=     21 token=<17 bytes, redacted>
+> v5 s=     0 QUERY          f=C   len=     47 cl=ONE q="SELECT cluster_name FROM system.local"
+> v5 s=     0 SEGMENT        f=-   len=     56 <compressed segment, self_contained=True>
+> v5 s=     0 QUERY          f=C   len=     36 cl=ONE q="SELECT * FROM system.local"
+> v5 s=     1 QUERY          f=C   len=     39 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    106 <compressed segment, self_contained=True>
+> v5 s=     0 SEGMENT        f=-   len=    257 <compressed segment, self_contained=True>
+# response bytes=197859 frames=71
+# note: switched to v5 segment framing after AUTHENTICATE (offset 169)
+# note: 69 segments (53 compressed), all CRCs valid
+< v5 s=     0 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     0 SEGMENT        f=-   len=     64 <compressed segment, self_contained=True>
+< v5 s=     0 READY          f=-   len=      0
+< v5 s=     0 SEGMENT        f=-   len=    956 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1035 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    217 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    154 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   5563 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   7696 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   9305 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=  10507 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1105 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   7588 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   3924 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    395 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    544 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1685 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=  19732 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=   1006 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1028 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1231 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1302 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   3823 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   7445 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   9305 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    222 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    210 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    164 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   3882 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1610 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    491 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   9305 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   7571 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    874 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   5332 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   9305 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   7627 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v5 s=     0 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    727 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   3913 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    337 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    287 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1334 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   9305 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   7627 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v5 s=     0 SEGMENT        f=-   len=   1020 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   4585 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   8003 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1302 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   9305 <compressed segment, self_contained=True>

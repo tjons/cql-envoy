@@ -1,0 +1,51 @@
+[failover] PASS
+Node 2 killed (SIGKILL) for 30 s under a steady read load, 2 time(s) direct and 2 through the proxy (envoy).
+Clients use the killed node as contact point: direct at its own address, proxied at its per-node endpoint,
+so the control connection and that node's pool cross the proxy even without topology rewriting.
+PLAN 6.1 asks for the same failover time as direct, +/- 10%. With one kill per mode this is a
+single sample of timings that depend on reconnection timers and on when gossip notices; drivers that
+hear of the node only through an event or a 60 s reconnect timer show whole-second jumps. Repeat
+(FAILOVER_REPS) before reading a difference as the proxy's.
+Read first where requests went and whether any failed: that is what a client notices. When a driver
+marks the node down is its own bookkeeping and depends on the signal it can use: its connections
+failing (at once), or Cassandra's DOWN event (once gossip has convicted the node, seconds later). A
+driver that matches a failed connection to a host by the node's real address cannot do so for a
+rewritten address and falls back to the event (gocql, PLAN 4.5). The signal below is inferred from
+the timing against the event; the workloads only see the host-state change.
+  gocql
+    requests stopped going to the dead node (last failed request after the kill): direct 198 ms, proxied 194 ms (within 10% or 250 ms)
+    failed requests: direct 1, proxied 1; longest stall: direct 0 ms, proxied 0 ms; slowest request after the kill: direct 109 ms, proxied 126 ms
+    marked the node down after: direct 316 ms, proxied 19,534 ms (differs by more than 10% and 250 ms)
+      signal, direct: its own connections failing (before Cassandra announced DOWN)
+      signal, proxied: Cassandra's DOWN event
+    marked it up after its CQL port answered: direct 11,449 ms, proxied 11,798 ms (within 10% or 250 ms)
+    first request answered by it after its CQL port answered: direct 11,454 ms, proxied 11,899 ms (within 10% or 250 ms)
+  java
+    requests stopped going to the dead node (last failed request after the kill): direct 200 ms, proxied 198 ms (within 10% or 250 ms)
+    failed requests: direct 1, proxied 1; longest stall: direct 0 ms, proxied 0 ms; slowest request after the kill: direct 60 ms, proxied 143 ms
+    marked the node down after: direct 201 ms, proxied 199 ms (within 10% or 250 ms)
+      signal, direct: its own connections failing (before Cassandra announced DOWN)
+      signal, proxied: its own connections failing (before Cassandra announced DOWN)
+    marked it up after its CQL port answered: direct 626 ms, proxied 908 ms (differs by more than 10% and 250 ms)
+    first request answered by it after its CQL port answered: direct 731 ms, proxied 956 ms (within 10% or 250 ms)
+  node
+    requests stopped going to the dead node (last failed request after the kill): direct 202 ms, proxied 94 ms (within 10% or 250 ms)
+    failed requests: direct 1, proxied 0; longest stall: direct 0 ms, proxied 0 ms; slowest request after the kill: direct 143 ms, proxied 79 ms
+    marked the node down after: direct 198 ms, proxied 196 ms (within 10% or 250 ms)
+      signal, direct: its own connections failing (before Cassandra announced DOWN)
+      signal, proxied: its own connections failing (before Cassandra announced DOWN)
+    marked it up after its CQL port answered: direct 1,761 ms, proxied 1,170 ms (differs by more than 10% and 250 ms)
+    first request answered by it after its CQL port answered: direct 1,855 ms, proxied 1,578 ms (differs by more than 10% and 250 ms)
+  python
+    requests stopped going to the dead node (last failed request after the kill): direct 0 ms, proxied 0 ms (no request failed in either run)
+    failed requests: direct 0, proxied 0; longest stall: direct 0 ms, proxied 0 ms; slowest request after the kill: direct 141 ms, proxied 108 ms
+    marked the node down after: direct 198 ms, proxied 193 ms (within 10% or 250 ms)
+      signal, direct: its own connections failing (before Cassandra announced DOWN)
+      signal, proxied: its own connections failing (before Cassandra announced DOWN)
+    marked it up after its CQL port answered: direct 2,340 ms, proxied 768 ms (differs by more than 10% and 250 ms)
+    first request answered by it after its CQL port answered: direct 2,346 ms, proxied 798 ms (differs by more than 10% and 250 ms)
+  Cassandra's own events, direct round 1: DOWN 19,253 ms after the kill, UP 147 ms after the CQL port answered (as sent to a client registered on a surviving node)
+  Cassandra's own events, direct round 2: DOWN 18,749 ms after the kill, UP 1,219 ms after the CQL port answered (as sent to a client registered on a surviving node)
+  Cassandra's own events, proxied round 1: DOWN 18,944 ms after the kill, UP 835 ms after the CQL port answered (as sent to a client registered on a surviving node)
+  Cassandra's own events, proxied round 2: DOWN 18,089 ms after the kill, UP 586 ms after the CQL port answered (as sent to a client registered on a surviving node)
+  outside the tolerance (not a failure of the scenario by itself): ['gocql', 'java', 'node', 'python']

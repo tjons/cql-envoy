@@ -1,0 +1,4 @@
+proxied run 20261218T194940Z-envoy: FAIL
+  proxy: envoy (cql_proxy on, topology mirrored, tls off); /envoy-under-test  version: 3509bdc5a7285b6c74948699fdec1c43e39d3bb6/1.41.0-dev-contrib/Modified/DEBUG/BoringSSL
+  mirrored     FAIL           Topology is rewritten (address layout, contact address routed by round_robin): drivers connect to the per-node proxy endpoints.
+  details: /home/build/cql-e2e2/bench/runs/20261218T194940Z-envoy/<scenario>/result.txt

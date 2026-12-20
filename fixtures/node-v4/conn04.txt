@@ -1,0 +1,12 @@
+# request bytes=309 frames=5
+> v4 s=     0 STARTUP        f=-   len=    141 CLIENT_ID=7dda7ed0-a428-4e0b-9938-610b8041543e CQL_VERSION=3.0.0 DRIVER_NAME=Apache Cassandra Node.js Driver DRIVER_VERSION=4.10.0
+> v4 s=     1 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v4 s=     1 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+> v4 s=     1 PREPARE        f=-   len=     36 q="SELECT * FROM users WHERE id = ?"
+> v4 s=     1 PREPARE        f=-   len=     46 q="INSERT INTO users (id, name) VALUES (?, ?)"
+# response bytes=750 frames=5
+< v4 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=     1 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v4 s=     1 RESULT         f=-   len=     13 Set_keyspace testbed
+< v4 s=     1 RESULT         f=-   len=    105 Prepared id=1f449168b16a
+< v4 s=     1 RESULT         f=W   len=    534 Prepared id=598d33948407 warnings=1

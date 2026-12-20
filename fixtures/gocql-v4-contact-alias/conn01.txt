@@ -1,0 +1,52 @@
+# request bytes=1842 frames=25
+> v4 s=     1 OPTIONS        f=-   len=      0
+> v4 s=    64 STARTUP        f=-   len=    101 CQL_VERSION=3.0.0 DRIVER_NAME=github.com/apache/cassandra-gocql-driver DRIVER_VERSION=v2.2.0
+> v4 s=   128 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v4 s=   192 QUERY          f=-   len=     63 cl=ONE q="SELECT * FROM system.local WHERE key='local'"
+> v4 s=   256 REGISTER       f=-   len=     49 TOPOLOGY_CHANGE,STATUS_CHANGE,SCHEMA_CHANGE
+> v4 s=   320 QUERY          f=-   len=     63 cl=ONE q="SELECT * FROM system.local WHERE key='local'"
+> v4 s=   384 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers_v2"
+> v4 s=   448 QUERY          f=-   len=     45 cl=ONE q="SELECT * FROM system.peers"
+> v4 s=   512 QUERY          f=-   len=     76 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v4 s=   576 PREPARE        f=-   len=     87 q="SELECT keyspace_name, durable_writes, replication FROM system_schema.keyspaces"
+> v4 s=   640 EXECUTE        f=-   len=     33 id=9a6bc810cdcb cl=ONE
+> v4 s=   704 PREPARE        f=-   len=     70 q="SELECT keyspace_name, table_name FROM system_schema.tables"
+> v4 s=   768 EXECUTE        f=-   len=     33 id=6e239b710e0d cl=ONE
+> v4 s=   832 PREPARE        f=-   len=     74 q="SELECT keyspace_name, view_name FROM system_schema.views"
+> v4 s=   896 EXECUTE        f=-   len=     33 id=c28d0e9d96f4 cl=ONE
+> v4 s=   960 PREPARE        f=-   len=    154 q="SELECT keyspace_name, table_name, column_name, clustering_order, type, kind, position FROM system_schema.co..."
+> v4 s=  1024 EXECUTE        f=-   len=     33 id=7af4e00435dc cl=ONE
+> v4 s=  1088 PREPARE        f=-   len=    183 q="SELECT keyspace_name, function_name, argument_types, argument_names, body, called_on_null_input, language, ..."
+> v4 s=  1152 EXECUTE        f=-   len=     33 id=0283994a7f9b cl=ONE
+> v4 s=  1216 PREPARE        f=-   len=    174 q="SELECT keyspace_name, aggregate_name, argument_types, final_func, initcond, return_type, state_func, state_..."
+> v4 s=  1280 EXECUTE        f=-   len=     33 id=8c82df10649e cl=ONE
+> v4 s=  1344 PREPARE        f=-   len=    103 q="SELECT keyspace_name, type_name, field_names, field_types FROM system_schema.types"
+> v4 s=  1408 EXECUTE        f=-   len=     33 id=b9995941c99a cl=ONE
+> v4 s=  1472 PREPARE        f=-   len=     42 q="SELECT * FROM system_schema.views"
+> v4 s=  1536 EXECUTE        f=-   len=     33 id=872a48a217ac cl=ONE
+# response bytes=34745 frames=25
+< v4 s=     1 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v4 s=    64 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=   128 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v4 s=   192 RESULT         f=-   len=   1082 Rows cols=20
+< v4 s=   256 READY          f=-   len=      0
+< v4 s=   320 RESULT         f=-   len=   1082 Rows cols=20
+< v4 s=   384 RESULT         f=-   len=   1182 Rows cols=12
+< v4 s=   448 RESULT         f=-   len=   1090 Rows cols=9
+< v4 s=   512 RESULT         f=-   len=     69 Rows cols=1
+< v4 s=   576 RESULT         f=-   len=    122 Prepared id=9a6bc810cdcb
+< v4 s=   640 RESULT         f=-   len=    616 Rows cols=3
+< v4 s=   704 RESULT         f=-   len=     96 Prepared id=6e239b710e0d
+< v4 s=   768 RESULT         f=-   len=   1483 Rows cols=2
+< v4 s=   832 RESULT         f=-   len=     94 Prepared id=c28d0e9d96f4
+< v4 s=   896 RESULT         f=-   len=     16 Rows cols=2
+< v4 s=   960 RESULT         f=-   len=    160 Prepared id=7af4e00435dc
+< v4 s=  1024 RESULT         f=-   len=  26086 Rows cols=7
+< v4 s=  1088 RESULT         f=-   len=    201 Prepared id=0283994a7f9b
+< v4 s=  1152 RESULT         f=-   len=     16 Rows cols=8
+< v4 s=  1216 RESULT         f=-   len=    193 Prepared id=8c82df10649e
+< v4 s=  1280 RESULT         f=-   len=     16 Rows cols=8
+< v4 s=  1344 RESULT         f=-   len=    128 Prepared id=b9995941c99a
+< v4 s=  1408 RESULT         f=-   len=     16 Rows cols=4
+< v4 s=  1472 RESULT         f=-   len=    601 Prepared id=872a48a217ac
+< v4 s=  1536 RESULT         f=-   len=     16 Rows cols=28

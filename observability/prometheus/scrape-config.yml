@@ -1,0 +1,153 @@
+# Scrape job for an Envoy that runs cql_proxy. Add the entry under `scrape_configs:` of
+# prometheus.yml (this file is a valid configuration on its own, so that
+# `promtool check config` can read it). If the metrics travel through Alloy instead, use
+# alloy/cql-proxy-metrics.alloy, which is generated from this file by tools/sync.py.
+#
+# Requires the stats_tags rule of envoy/stats-config.yaml in the Envoy bootstrap. With it Envoy
+# renders `cql.<stat_prefix>.<name>` as `envoy_cql_<name>{cql_stat_prefix="<stat_prefix>"}`.
+#
+# metric_relabel_configs then does two things:
+#   1. keeps the cql_proxy series and the few Envoy series the rules and the dashboard use
+#      (an Envoy with four listeners exposes some thousands of others);
+#   2. folds the stat families that carry a value in their name into one metric with a label:
+#
+#      envoy_cql_request_<opcode>                 -> envoy_cql_request_by_opcode{cql_opcode}
+#      envoy_cql_response_<opcode>                -> envoy_cql_response_by_opcode{cql_opcode}
+#      envoy_cql_result_<kind>                    -> envoy_cql_result_by_kind{cql_result_kind}
+#      envoy_cql_error_<family>                   -> envoy_cql_error_by_family{cql_error_family}
+#      envoy_cql_error_code_<name>                -> envoy_cql_error_by_code{cql_error_code}
+#      envoy_cql_compression_<algorithm>          -> envoy_cql_cx_by_compression{cql_compression}
+#      envoy_cql_protocol_v<N>                    -> envoy_cql_cx_by_protocol{cql_protocol_version}
+#      envoy_cql_cx_active_v<N>                   -> envoy_cql_cx_active_by_protocol{cql_protocol_version}
+#      envoy_cql_request_<opcode>_time_*          -> envoy_cql_opcode_request_time_*{cql_opcode}
+#      envoy_cql_request_<opcode>_upstream_time_* -> envoy_cql_opcode_request_upstream_time_*{cql_opcode}
+#
+#      Everything else keeps the name Envoy gave it. The folded families get new names so that
+#      none collides with a total of the same family (request_total, request_time, cx_active).
+#
+# Series count: about 95 counters and gauges and 20 histograms per stat prefix; with 19 buckets
+# (Envoy's default; envoy/stats-config.yaml sets 18) that is roughly 530 series per cql_proxy
+# filter, 2100 for the four listeners of envoy/examples/envoy.yaml.
+scrape_configs:
+- job_name: cql-envoy
+  metrics_path: /stats/prometheus
+  scrape_interval: 30s
+  static_configs:
+  # Envoy's admin address. Keep the admin port off public networks: it can also stop Envoy.
+  - targets: ["127.0.0.1:9901"]
+    labels: { instance: cql-envoy-1 }
+  metric_relabel_configs:
+  # --- 1. keep ---
+  - source_labels: [__name__]
+    action: keep
+    regex: "envoy_cql_.+\
+      |envoy_server_(live|state|uptime|concurrency|memory_allocated|memory_heap_size|total_connections|days_until_first_cert_expiring)\
+      |envoy_listener_(downstream_cx_total|downstream_cx_active|downstream_cx_destroy|downstream_cx_overflow|downstream_cx_overload_reject|downstream_cx_transport_socket_connect_timeout)\
+      |envoy_listener_(ssl_handshake|ssl_connection_error|ssl_fail_verify_.+|ssl_no_certificate|ssl_certificate_expiration_unix_time_seconds|server_ssl_socket_factory_ssl_context_update_by_sds)\
+      |envoy_tcp_(downstream_cx_total|downstream_cx_no_route|downstream_cx_rx_bytes_total|downstream_cx_tx_bytes_total|idle_timeout)\
+      |envoy_cluster_(membership_total|membership_healthy|membership_degraded|membership_excluded|health_check_attempt|health_check_success|health_check_failure|health_check_network_failure|outlier_detection_ejections_active)\
+      |envoy_cluster_upstream_cx_(total|active|connect_fail|connect_timeout|none_healthy|overflow|destroy_remote_with_active_rq|destroy_local_with_active_rq|rx_bytes_total|tx_bytes_total|connect_ms_bucket|connect_ms_sum|connect_ms_count)\
+      |envoy_cluster_endpoint_(cx_active|cx_total|cx_connect_fail|healthy)\
+      |envoy_cluster_(ssl_handshake|ssl_connection_error|ssl_fail_verify_.+|ssl_certificate_expiration_unix_time_seconds|client_ssl_socket_factory_ssl_context_update_by_sds)\
+      |envoy_sds_(update_attempt|update_success|update_failure|update_rejected|key_rotation_failed|update_time)"
+
+  # --- 2. fold. Each family takes two rules: copy the name part into a label, then rename. ---
+  # Request frames by opcode.
+  - source_labels: [__name__]
+    regex: envoy_cql_request_(startup|options|query|prepare|execute|batch|register|auth_response|other)
+    target_label: cql_opcode
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_request_(startup|options|query|prepare|execute|batch|register|auth_response|other)
+    target_label: __name__
+    replacement: envoy_cql_request_by_opcode
+
+  # Response frames by opcode.
+  - source_labels: [__name__]
+    regex: envoy_cql_response_(error|ready|authenticate|supported|result|event|auth_challenge|auth_success|other)
+    target_label: cql_opcode
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_response_(error|ready|authenticate|supported|result|event|auth_challenge|auth_success|other)
+    target_label: __name__
+    replacement: envoy_cql_response_by_opcode
+
+  # RESULT responses by kind.
+  - source_labels: [__name__]
+    regex: envoy_cql_result_(void|rows|set_keyspace|prepared|schema_change)
+    target_label: cql_result_kind
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_result_(void|rows|set_keyspace|prepared|schema_change)
+    target_label: __name__
+    replacement: envoy_cql_result_by_kind
+
+  # ERROR responses by individual code. Before the families: `error_code_invalid` must not be
+  # taken for a family.
+  - source_labels: [__name__]
+    regex: envoy_cql_error_code_(.+)
+    target_label: cql_error_code
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_error_code_(.+)
+    target_label: __name__
+    replacement: envoy_cql_error_by_code
+
+  # ERROR responses by family. Every ERROR frame is in exactly one family; the codes above are a
+  # second, finer count of some of the same frames, so never add the two metrics.
+  - source_labels: [__name__]
+    regex: envoy_cql_error_(server|protocol|bad_credentials|unavailable|timeout|failure|syntax|unauthorized|invalid|unprepared|other)
+    target_label: cql_error_family
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_error_(server|protocol|bad_credentials|unavailable|timeout|failure|syntax|unauthorized|invalid|unprepared|other)
+    target_label: __name__
+    replacement: envoy_cql_error_by_family
+
+  # Connections by the compression of their accepted STARTUP.
+  - source_labels: [__name__]
+    regex: envoy_cql_compression_(.+)
+    target_label: cql_compression
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_compression_(.+)
+    target_label: __name__
+    replacement: envoy_cql_cx_by_compression
+
+  # Connections by accepted protocol version: the counter, then the gauge.
+  - source_labels: [__name__]
+    regex: envoy_cql_protocol_v([0-9]+)
+    target_label: cql_protocol_version
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_protocol_v([0-9]+)
+    target_label: __name__
+    replacement: envoy_cql_cx_by_protocol
+  - source_labels: [__name__]
+    regex: envoy_cql_cx_active_v([0-9]+)
+    target_label: cql_protocol_version
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_cx_active_v([0-9]+)
+    target_label: __name__
+    replacement: envoy_cql_cx_active_by_protocol
+
+  # Latency histograms by request opcode: first byte of the request to last byte of the response.
+  - source_labels: [__name__]
+    regex: envoy_cql_request_(startup|options|query|prepare|execute|batch|register|auth_response)_time_(bucket|sum|count)
+    target_label: cql_opcode
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_request_(startup|options|query|prepare|execute|batch|register|auth_response)_time_(bucket|sum|count)
+    target_label: __name__
+    replacement: envoy_cql_opcode_request_time_$2
+
+  # The same, last byte of the request to first byte of the response.
+  - source_labels: [__name__]
+    regex: envoy_cql_request_(startup|options|query|prepare|execute|batch|register|auth_response)_upstream_time_(bucket|sum|count)
+    target_label: cql_opcode
+    replacement: $1
+  - source_labels: [__name__]
+    regex: envoy_cql_request_(startup|options|query|prepare|execute|batch|register|auth_response)_upstream_time_(bucket|sum|count)
+    target_label: __name__
+    replacement: envoy_cql_opcode_request_upstream_time_$2

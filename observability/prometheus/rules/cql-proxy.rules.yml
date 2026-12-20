@@ -1,0 +1,82 @@
+# Recording rules for cql_proxy. They read the metric names produced by
+# prometheus/scrape-config.yml (or alloy/cql-proxy-metrics.alloy) and expect job="cql-envoy".
+# Every aggregate keeps job, instance and cql_stat_prefix (one cql_proxy filter, which in
+# mirrored mode is one listener: the contact address or one node).
+#
+# Durations are microseconds, as the filter records them.
+groups:
+- name: cql_proxy_recording
+  interval: 30s
+  rules:
+  # --- traffic ---
+  - record: cql:request:rate5m
+    expr: sum by (job, instance, cql_stat_prefix) (rate(envoy_cql_request_total{job="cql-envoy"}[5m]))
+  - record: cql:response:rate5m
+    expr: sum by (job, instance, cql_stat_prefix) (rate(envoy_cql_response_total{job="cql-envoy"}[5m]))
+  - record: cql:request_by_opcode:rate5m
+    expr: sum by (job, instance, cql_stat_prefix, cql_opcode) (rate(envoy_cql_request_by_opcode{job="cql-envoy"}[5m]))
+
+  # --- errors ---
+  # ERROR frames from the server, of any code.
+  - record: cql:response_error:rate5m
+    expr: sum by (job, instance, cql_stat_prefix) (rate(envoy_cql_response_by_opcode{job="cql-envoy", cql_opcode="error"}[5m]))
+  # Share of response frames that are ERROR. No value while there are no responses.
+  - record: cql:response_error:ratio_rate5m
+    expr: cql:response_error:rate5m / (cql:response:rate5m > 0)
+  - record: cql:error_family:rate5m
+    expr: sum by (job, instance, cql_stat_prefix, cql_error_family) (rate(envoy_cql_error_by_family{job="cql-envoy"}[5m]))
+  - record: cql:error_code:rate5m
+    expr: sum by (job, instance, cql_stat_prefix, cql_error_code) (rate(envoy_cql_error_by_code{job="cql-envoy"}[5m]))
+
+  # --- authentication ---
+  - record: cql:auth_failure:rate5m
+    expr: sum by (job, instance, cql_stat_prefix) (rate(envoy_cql_auth_failure{job="cql-envoy"}[5m]))
+  - record: cql:auth_success:rate5m
+    expr: sum by (job, instance, cql_stat_prefix) (rate(envoy_cql_auth_success{job="cql-envoy"}[5m]))
+  # Share of finished handshakes that ended in Bad_credentials.
+  - record: cql:auth_failure:ratio_rate5m
+    expr: cql:auth_failure:rate5m / ((cql:auth_failure:rate5m + cql:auth_success:rate5m) > 0)
+
+  # --- latency: the expensive ones, a histogram_quantile over every bucket of every opcode ---
+  # request_time: first byte of the request to last byte of the response, as the filter sees it.
+  - record: cql:request_time_us:p50_5m
+    expr: histogram_quantile(0.50, sum by (job, instance, cql_stat_prefix, le) (rate(envoy_cql_request_time_bucket{job="cql-envoy"}[5m])))
+  - record: cql:request_time_us:p99_5m
+    expr: histogram_quantile(0.99, sum by (job, instance, cql_stat_prefix, le) (rate(envoy_cql_request_time_bucket{job="cql-envoy"}[5m])))
+  # request_upstream_time: last byte of the request to first byte of the response.
+  - record: cql:request_upstream_time_us:p50_5m
+    expr: histogram_quantile(0.50, sum by (job, instance, cql_stat_prefix, le) (rate(envoy_cql_request_upstream_time_bucket{job="cql-envoy"}[5m])))
+  - record: cql:request_upstream_time_us:p99_5m
+    expr: histogram_quantile(0.99, sum by (job, instance, cql_stat_prefix, le) (rate(envoy_cql_request_upstream_time_bucket{job="cql-envoy"}[5m])))
+  - record: cql:opcode_request_time_us:p50_5m
+    expr: histogram_quantile(0.50, sum by (job, instance, cql_stat_prefix, cql_opcode, le) (rate(envoy_cql_opcode_request_time_bucket{job="cql-envoy"}[5m])))
+  - record: cql:opcode_request_time_us:p99_5m
+    expr: histogram_quantile(0.99, sum by (job, instance, cql_stat_prefix, cql_opcode, le) (rate(envoy_cql_opcode_request_time_bucket{job="cql-envoy"}[5m])))
+  - record: cql:opcode_request_upstream_time_us:p99_5m
+    expr: histogram_quantile(0.99, sum by (job, instance, cql_stat_prefix, cql_opcode, le) (rate(envoy_cql_opcode_request_upstream_time_bucket{job="cql-envoy"}[5m])))
+  # Requests per second that got a latency sample, by opcode. The latency alert uses it to stay
+  # quiet when a percentile would be drawn from a handful of requests.
+  - record: cql:opcode_request_time_count:rate5m
+    expr: sum by (job, instance, cql_stat_prefix, cql_opcode) (rate(envoy_cql_opcode_request_time_count{job="cql-envoy"}[5m]))
+
+# The latency objective: the p99 of request_time, in microseconds, that CqlRequestLatencyP99High
+# compares against. One series per opcode that has an objective; an opcode without one is not
+# alerted on. Change the numbers here, or add opcodes (startup, options, prepare, register,
+# auth_response).
+#
+# histogram_quantile interpolates inside a bucket, so a p99 is only as fine as the buckets. If
+# the objective is a bucket bound, "p99 > objective" is exact: it holds just when more than 1%
+# of the requests fell into buckets above the objective. 100000 is a bound of the buckets in
+# envoy/stats-config.yaml; with Envoy's default buckets the nearest bounds are 60000 and 300000.
+- name: cql_proxy_objectives
+  interval: 1m
+  rules:
+  - record: cql:request_time_objective_us
+    expr: vector(100000)
+    labels: { cql_opcode: query }
+  - record: cql:request_time_objective_us
+    expr: vector(100000)
+    labels: { cql_opcode: execute }
+  - record: cql:request_time_objective_us
+    expr: vector(100000)
+    labels: { cql_opcode: batch }

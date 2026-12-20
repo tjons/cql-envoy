@@ -1,0 +1,4 @@
+# request bytes=150 frames=1
+> v66 s=     0 STARTUP        f=-   len=    141 CLIENT_ID=a9d89d78-9e77-4011-a98b-807a83ee1b8f CQL_VERSION=3.0.0 DRIVER_NAME=Apache Cassandra Node.js Driver DRIVER_VERSION=4.10.0
+# response bytes=113 frames=1
+< v5 s=     0 ERROR          f=-   len=    104 code=0x000a(Protocol_error) msg="Invalid or unsupported protocol version (66); supported versions are (3/v3, 4..."

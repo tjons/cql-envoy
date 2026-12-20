@@ -1,0 +1,14 @@
+# request bytes=399 frames=4
+# note: switched to v5 segment framing after STARTUP (offset 251)
+# note: 3 segments (0 compressed), all CRCs valid
+> v5 s=     0 STARTUP        f=-   len=    242 CLIENT_ID=4ad88c7e-ae2d-49e6-9ee6-533f21d14ebc CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v5 s=     0 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v5 s=     0 QUERY          f=-   len=     47 cl=ONE q="SELECT cluster_name FROM system.local"
+> v5 s=     0 QUERY          f=-   len=     23 cl=ONE q="USE "testbed""
+# response bytes=188 frames=4
+# note: switched to v5 segment framing after AUTHENTICATE (offset 58)
+# note: 3 segments (0 compressed), all CRCs valid
+< v5 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     0 RESULT         f=-   len=     56 Rows cols=1
+< v5 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed

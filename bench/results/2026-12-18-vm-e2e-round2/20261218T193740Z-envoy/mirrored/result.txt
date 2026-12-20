@@ -1,0 +1,21 @@
+[mirrored] FAIL
+Topology is rewritten (address layout, contact address routed by source_ip): drivers connect to the per-node proxy endpoints.
+Every client's contact connections reached a single node (hashed by client address).
+Contact nodes over the 4 clients: {'172.30.42.11': 1, '172.30.42.12': 1, '172.30.42.13': 2}.
+  gocql   full       hosts the driver believes it has: ['[172.30.42.50:9042', '172.30.42.51:9042', '172.30.42.53:9042']
+          contact 172.30.42.50:9042: 4 connections -> nodes {'172.30.42.12:9042': 4}
+          node addresses: {'172.30.42.51:9042': 2, '172.30.42.52:9042': 0, '172.30.42.53:9042': 2}; logins through the proxy 8, around it 0 
+  python  full       hosts the driver believes it has: ['172.30.42.50:9042', '172.30.42.51:9042', '172.30.42.52:9042']
+          contact 172.30.42.50:9042: 4 connections -> nodes {'172.30.42.13:9042': 4}
+          node addresses: {'172.30.42.51:9042': 2, '172.30.42.52:9042': 2, '172.30.42.53:9042': 0}; logins through the proxy 8, around it 0 
+  java    full       hosts the driver believes it has: ['172.30.42.50:9042', '172.30.42.52:9042', '172.30.42.53:9042']
+          contact 172.30.42.50:9042: 4 connections -> nodes {'172.30.42.11:9042': 4}
+          node addresses: {'172.30.42.51:9042': 0, '172.30.42.52:9042': 2, '172.30.42.53:9042': 2}; logins through the proxy 8, around it 0 
+  node    full       hosts the driver believes it has: ['172.30.42.50:9042', '172.30.42.51:9042', '172.30.42.52:9042']
+          contact 172.30.42.50:9042: 2 connections -> nodes {'172.30.42.13:9042': 2}
+          node addresses: {'172.30.42.51:9042': 2, '172.30.42.52:9042': 2, '172.30.42.53:9042': 0}; logins through the proxy 6, around it 0 
+  gocql   contact node 172.30.42.12: all 4 contact connections; its own endpoint 172.30.42.52:9042 has 0 connection(s), as expected: the driver knows that node as the contact address
+  python  contact node 172.30.42.13: all 4 contact connections; its own endpoint 172.30.42.53:9042 has 0 connection(s), as expected: the driver knows that node as the contact address
+  java    contact node 172.30.42.11: all 4 contact connections; its own endpoint 172.30.42.51:9042 has 0 connection(s), as expected: the driver knows that node as the contact address
+  node    contact node 172.30.42.13: all 2 contact connections; its own endpoint 172.30.42.53:9042 has 0 connection(s), as expected: the driver knows that node as the contact address
+  FAIL gocql: believes its hosts are ['172.30.42.51:9042', '172.30.42.53:9042', '[172.30.42.50:9042']; with contact node 172.30.42.12 they should be ['172.30.42.50:9042', '172.30.42.51:9042', '172.30.42.53:9042']

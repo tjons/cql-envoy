@@ -1,0 +1,31 @@
+[audit] PASS
+Roles and sources in Cassandra's audit log, proxy envoy at 172.30.42.50.
+21 cqlsh marker runs, 16 driver runs; 196 of 208 checks hold.
+  gocql   full           events  142: 54 from the proxy {'app_ro': 6, 'app_rw': 48}, 88 from the client's own address
+  gocql   login-ro       events    7: 3 from the proxy {'app_ro': 3}, 4 from the client's own address
+  gocql   login-super    events    7: 3 from the proxy {'cassandra': 3}, 4 from the client's own address
+  gocql   badcreds       events    1: 1 from the proxy {'null': 1}, 0 from the client's own address
+  python  full           events  173: 58 from the proxy {'app_ro': 5, 'app_rw': 53}, 115 from the client's own address
+  python  login-ro       events    7: 3 from the proxy {'app_ro': 3}, 4 from the client's own address
+  python  login-super    events    7: 3 from the proxy {'cassandra': 3}, 4 from the client's own address
+  python  badcreds       events    1: 1 from the proxy {'null': 1}, 0 from the client's own address
+  java    full           events  176: 77 from the proxy {'app_ro': 6, 'app_rw': 71}, 99 from the client's own address
+  java    login-ro       events    7: 3 from the proxy {'app_ro': 3}, 4 from the client's own address
+  java    login-super    events    7: 3 from the proxy {'cassandra': 3}, 4 from the client's own address
+  java    badcreds       events    1: 1 from the proxy {'null': 1}, 0 from the client's own address
+  node    full           events  169: 46 from the proxy {'app_ro': 4, 'app_rw': 42}, 123 from the client's own address
+  node    login-ro       events    6: 2 from the proxy {'app_ro': 2}, 4 from the client's own address
+  node    login-super    events    6: 2 from the proxy {'cassandra': 2}, 4 from the client's own address
+  node    badcreds       events    1: 1 from the proxy {'null': 1}, 0 from the client's own address
+  WARN gocql full: all events come from the proxy: 88 of 142 events have the client's own address 172.30.42.20 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN gocql login-ro: all events come from the proxy: 4 of 7 events have the client's own address 172.30.42.20 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN gocql login-super: all events come from the proxy: 4 of 7 events have the client's own address 172.30.42.20 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN python full: all events come from the proxy: 115 of 173 events have the client's own address 172.30.42.21 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN python login-ro: all events come from the proxy: 4 of 7 events have the client's own address 172.30.42.21 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN python login-super: all events come from the proxy: 4 of 7 events have the client's own address 172.30.42.21 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN java full: all events come from the proxy: 99 of 176 events have the client's own address 172.30.42.22 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN java login-ro: all events come from the proxy: 4 of 7 events have the client's own address 172.30.42.22 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN java login-super: all events come from the proxy: 4 of 7 events have the client's own address 172.30.42.22 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN node full: all events come from the proxy: 123 of 169 events have the client's own address 172.30.42.23 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN node login-ro: all events come from the proxy: 4 of 6 events have the client's own address 172.30.42.23 as source (connections the driver opened around the proxy; expected until topology rewriting is on)
+  WARN node login-super: all events come from the proxy: 4 of 6 events have the client's own address 172.30.42.23 as source (connections the driver opened around the proxy; expected until topology rewriting is on)

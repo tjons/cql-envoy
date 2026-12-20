@@ -1,0 +1,20 @@
+# request bytes=644 frames=7
+# note: switched to v5 segment framing after STARTUP (offset 269)
+# note: 6 segments (1 compressed), all CRCs valid
+> v5 s=     0 STARTUP        f=-   len=    260 CLIENT_ID=4e765ede-69ce-4c22-a74d-05af71cbd165 COMPRESSION=lz4 CQL_VERSION=3.0.0 DRIVER_BAGGAGE={"default":{"DefaultLoadBalancingPolicy":{"localDc":"dc1","preferredRemoteDcs":[""]}}} DRIVER_NAME=Apache Cassandra Java Driver DRIVER_VERSION=4.19.4
+> v5 s=     0 AUTH_RESPONSE  f=C   len=     21 token=<17 bytes, redacted>
+> v5 s=     0 QUERY          f=C   len=     47 cl=ONE q="SELECT cluster_name FROM system.local"
+> v5 s=     0 QUERY          f=C   len=     23 cl=ONE q="USE "testbed""
+> v5 s=     0 PREPARE        f=C   len=     40 q="SELECT * FROM users WHERE id = ?"
+> v5 s=     0 SEGMENT        f=-   len=     77 <compressed segment, self_contained=True>
+> v5 s=     0 PREPARE        f=C   len=     50 q="INSERT INTO users (id, name) VALUES (?, ?)"
+# response bytes=852 frames=7
+# note: switched to v5 segment framing after AUTHENTICATE (offset 58)
+# note: 6 segments (4 compressed), all CRCs valid
+< v5 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=     0 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     0 SEGMENT        f=-   len=     64 <compressed segment, self_contained=True>
+< v5 s=     0 RESULT         f=-   len=     13 Set_keyspace testbed
+< v5 s=     0 SEGMENT        f=-   len=    105 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     71 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    447 <compressed segment, self_contained=True>

@@ -1,0 +1,8 @@
+# request bytes=209 frames=3
+> v4 s=     0 STARTUP        f=-   len=    141 CLIENT_ID=a9d89d78-9e77-4011-a98b-807a83ee1b8f CQL_VERSION=3.0.0 DRIVER_NAME=Apache Cassandra Node.js Driver DRIVER_VERSION=4.10.0
+> v4 s=     1 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v4 s=     1 QUERY          f=-   len=     20 cl=ONE q="USE "testbed""
+# response bytes=93 frames=3
+< v4 s=     0 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v4 s=     1 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v4 s=     1 RESULT         f=-   len=     13 Set_keyspace testbed

@@ -1,0 +1,175 @@
+# request bytes=6582 frames=81
+# note: switched to v5 segment framing after STARTUP (offset 137)
+# note: 79 segments (7 compressed), all CRCs valid
+> v5 s=     1 OPTIONS        f=-   len=      0
+> v5 s=    64 STARTUP        f=-   len=    119 COMPRESSION=lz4 CQL_VERSION=3.0.0 DRIVER_NAME=github.com/apache/cassandra-gocql-driver DRIVER_VERSION=v2.2.0
+> v5 s=   128 AUTH_RESPONSE  f=-   len=     21 token=<17 bytes, redacted>
+> v5 s=   192 QUERY          f=-   len=     66 cl=ONE q="SELECT * FROM system.local WHERE key='local'"
+> v5 s=     0 SEGMENT        f=-   len=     58 <compressed segment, self_contained=True>
+> v5 s=   320 QUERY          f=-   len=     66 cl=ONE q="SELECT * FROM system.local WHERE key='local'"
+> v5 s=   384 QUERY          f=-   len=     51 cl=ONE q="SELECT * FROM system.peers_v2"
+> v5 s=   448 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=   512 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=   576 PREPARE        f=-   len=     91 q="SELECT keyspace_name, durable_writes, replication FROM system_schema.keyspaces"
+> v5 s=   640 EXECUTE        f=-   len=     54 id=9a6bc810cdcb result_md=626538ae9f3c cl=ONE
+> v5 s=     0 SEGMENT        f=-   len=     83 <compressed segment, self_contained=True>
+> v5 s=   768 EXECUTE        f=-   len=     54 id=6e239b710e0d result_md=5d3c3b638598 cl=ONE
+> v5 s=   832 PREPARE        f=-   len=     78 q="SELECT keyspace_name, view_name FROM system_schema.views"
+> v5 s=   896 EXECUTE        f=-   len=     54 id=c28d0e9d96f4 result_md=864d611b5f6b cl=ONE
+> v5 s=     0 SEGMENT        f=-   len=    147 <compressed segment, self_contained=True>
+> v5 s=  1024 EXECUTE        f=-   len=     54 id=7af4e00435dc result_md=3f0b87a7a122 cl=ONE
+> v5 s=     0 SEGMENT        f=-   len=    175 <compressed segment, self_contained=True>
+> v5 s=  1152 EXECUTE        f=-   len=     54 id=0283994a7f9b result_md=efc71f3a200e cl=ONE
+> v5 s=     0 SEGMENT        f=-   len=    168 <compressed segment, self_contained=True>
+> v5 s=  1280 EXECUTE        f=-   len=     54 id=8c82df10649e result_md=956eb083c4cc cl=ONE
+> v5 s=     0 SEGMENT        f=-   len=    103 <compressed segment, self_contained=True>
+> v5 s=  1408 EXECUTE        f=-   len=     54 id=b9995941c99a result_md=a17404b3cd82 cl=ONE
+> v5 s=  1472 PREPARE        f=-   len=     46 q="SELECT * FROM system_schema.views"
+> v5 s=  1536 EXECUTE        f=-   len=     54 id=872a48a217ac result_md=91e012d9b622 cl=ONE
+> v5 s=  1600 OPTIONS        f=-   len=      0
+> v5 s=  1664 OPTIONS        f=-   len=      0
+> v5 s=  1728 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=  1792 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  1856 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=  1920 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  1984 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=  2048 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  2112 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=  2176 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  2240 EXECUTE        f=-   len=     54 id=9a6bc810cdcb result_md=626538ae9f3c cl=ONE
+> v5 s=  2304 EXECUTE        f=-   len=     54 id=6e239b710e0d result_md=5d3c3b638598 cl=ONE
+> v5 s=  2368 EXECUTE        f=-   len=     54 id=c28d0e9d96f4 result_md=864d611b5f6b cl=ONE
+> v5 s=  2432 EXECUTE        f=-   len=     54 id=7af4e00435dc result_md=3f0b87a7a122 cl=ONE
+> v5 s=  2496 EXECUTE        f=-   len=     54 id=0283994a7f9b result_md=efc71f3a200e cl=ONE
+> v5 s=  2560 EXECUTE        f=-   len=     54 id=8c82df10649e result_md=956eb083c4cc cl=ONE
+> v5 s=  2624 EXECUTE        f=-   len=     54 id=b9995941c99a result_md=a17404b3cd82 cl=ONE
+> v5 s=  2688 EXECUTE        f=-   len=     54 id=872a48a217ac result_md=91e012d9b622 cl=ONE
+> v5 s=  2752 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=  2816 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  2880 EXECUTE        f=-   len=     54 id=9a6bc810cdcb result_md=626538ae9f3c cl=ONE
+> v5 s=  2944 EXECUTE        f=-   len=     54 id=6e239b710e0d result_md=5d3c3b638598 cl=ONE
+> v5 s=  3008 EXECUTE        f=-   len=     54 id=c28d0e9d96f4 result_md=864d611b5f6b cl=ONE
+> v5 s=  3072 EXECUTE        f=-   len=     54 id=7af4e00435dc result_md=3f0b87a7a122 cl=ONE
+> v5 s=  3136 EXECUTE        f=-   len=     54 id=0283994a7f9b result_md=efc71f3a200e cl=ONE
+> v5 s=  3200 EXECUTE        f=-   len=     54 id=8c82df10649e result_md=956eb083c4cc cl=ONE
+> v5 s=  3264 EXECUTE        f=-   len=     54 id=b9995941c99a result_md=a17404b3cd82 cl=ONE
+> v5 s=  3328 EXECUTE        f=-   len=     54 id=872a48a217ac result_md=91e012d9b622 cl=ONE
+> v5 s=  3392 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=  3456 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  3520 EXECUTE        f=-   len=     54 id=9a6bc810cdcb result_md=626538ae9f3c cl=ONE
+> v5 s=  3584 EXECUTE        f=-   len=     54 id=6e239b710e0d result_md=5d3c3b638598 cl=ONE
+> v5 s=  3648 EXECUTE        f=-   len=     54 id=c28d0e9d96f4 result_md=864d611b5f6b cl=ONE
+> v5 s=  3712 EXECUTE        f=-   len=     54 id=7af4e00435dc result_md=3f0b87a7a122 cl=ONE
+> v5 s=  3776 EXECUTE        f=-   len=     54 id=0283994a7f9b result_md=efc71f3a200e cl=ONE
+> v5 s=  3840 EXECUTE        f=-   len=     54 id=8c82df10649e result_md=956eb083c4cc cl=ONE
+> v5 s=  3904 EXECUTE        f=-   len=     54 id=b9995941c99a result_md=a17404b3cd82 cl=ONE
+> v5 s=  3968 EXECUTE        f=-   len=     54 id=872a48a217ac result_md=91e012d9b622 cl=ONE
+> v5 s=  4032 OPTIONS        f=-   len=      0
+> v5 s=  4096 OPTIONS        f=-   len=      0
+> v5 s=  4160 QUERY          f=-   len=     48 cl=ONE q="SELECT * FROM system.peers"
+> v5 s=  4224 QUERY          f=-   len=     79 cl=ONE q="SELECT schema_version FROM system.local WHERE key='local'"
+> v5 s=  4288 EXECUTE        f=-   len=     54 id=9a6bc810cdcb result_md=626538ae9f3c cl=ONE
+> v5 s=  4352 EXECUTE        f=-   len=     54 id=6e239b710e0d result_md=5d3c3b638598 cl=ONE
+> v5 s=  4416 EXECUTE        f=-   len=     54 id=c28d0e9d96f4 result_md=864d611b5f6b cl=ONE
+> v5 s=  4480 EXECUTE        f=-   len=     54 id=7af4e00435dc result_md=3f0b87a7a122 cl=ONE
+> v5 s=  4544 EXECUTE        f=-   len=     54 id=0283994a7f9b result_md=efc71f3a200e cl=ONE
+> v5 s=  4608 EXECUTE        f=-   len=     54 id=8c82df10649e result_md=956eb083c4cc cl=ONE
+> v5 s=  4672 EXECUTE        f=-   len=     54 id=b9995941c99a result_md=a17404b3cd82 cl=ONE
+> v5 s=  4736 EXECUTE        f=-   len=     54 id=872a48a217ac result_md=91e012d9b622 cl=ONE
+> v5 s=  4800 PREPARE        f=-   len=     91 q="SELECT coordinator, duration FROM system_traces.sessions WHERE session_id = ?"
+> v5 s=  4864 EXECUTE        f=-   len=     76 id=bfc0a43de971 result_md=81275ca44ef8 cl=ONE
+> v5 s=     0 SEGMENT        f=-   len=    125 <compressed segment, self_contained=True>
+> v5 s=  4992 EXECUTE        f=-   len=     76 id=270a06fcd9e3 result_md=9d5f09720230 cl=ONE
+> v5 s=  5056 EXECUTE        f=-   len=     76 id=bfc0a43de971 result_md=81275ca44ef8 cl=ONE
+> v5 s=  5120 EXECUTE        f=-   len=     76 id=270a06fcd9e3 result_md=9d5f09720230 cl=ONE
+# response bytes=48517 frames=88
+# note: switched to v5 segment framing after AUTHENTICATE (offset 169)
+# note: 86 segments (44 compressed), all CRCs valid
+< v5 s=     1 SUPPORTED      f=-   len=    102 COMPRESSION=snappy,lz4 CQL_VERSION=3.4.7 PROTOCOL_VERSIONS=3/v3,4/v4,5/v5,6/v6-beta
+< v5 s=    64 AUTHENTICATE   f=-   len=     49 org.apache.cassandra.auth.PasswordAuthenticator
+< v5 s=   128 AUTH_SUCCESS   f=-   len=      4 token=<null bytes, redacted>
+< v5 s=     0 SEGMENT        f=-   len=    951 <compressed segment, self_contained=True>
+< v5 s=   256 READY          f=-   len=      0
+< v5 s=     0 SEGMENT        f=-   len=    951 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   1035 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=   512 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    137 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    283 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    113 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    724 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    113 <compressed segment, self_contained=True>
+< v5 s=   896 RESULT         f=-   len=     16 Rows cols=2
+< v5 s=     0 SEGMENT        f=-   len=    166 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=   5364 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    197 <compressed segment, self_contained=True>
+< v5 s=  1152 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=     0 SEGMENT        f=-   len=    188 <compressed segment, self_contained=True>
+< v5 s=  1280 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=     0 SEGMENT        f=-   len=    130 <compressed segment, self_contained=True>
+< v5 s=  1408 RESULT         f=-   len=     16 Rows cols=4
+< v5 s=     0 SEGMENT        f=-   len=    525 <compressed segment, self_contained=True>
+< v5 s=  1536 RESULT         f=-   len=     16 Rows cols=28
+< v5 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v5 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=  1792 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=  1920 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=  2048 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=  2176 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    283 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    692 <compressed segment, self_contained=True>
+< v5 s=  2368 RESULT         f=-   len=     16 Rows cols=2
+< v5 s=     0 SEGMENT        f=-   len=   5180 <compressed segment, self_contained=True>
+< v5 s=  2496 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=  2560 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=  2624 RESULT         f=-   len=     16 Rows cols=4
+< v5 s=  2688 RESULT         f=-   len=     16 Rows cols=28
+< v5 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=  2816 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    283 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    721 <compressed segment, self_contained=True>
+< v5 s=  3008 RESULT         f=-   len=     16 Rows cols=2
+< v5 s=     0 SEGMENT        f=-   len=   5319 <compressed segment, self_contained=True>
+< v5 s=  3136 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=  3200 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=  3264 RESULT         f=-   len=     16 Rows cols=4
+< v5 s=  3328 RESULT         f=-   len=     16 Rows cols=28
+< v5 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v5 s=    -1 EVENT          f=-   len=     47 SCHEMA_CHANGE
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=  3456 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    283 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    721 <compressed segment, self_contained=True>
+< v5 s=  3648 RESULT         f=-   len=     16 Rows cols=2
+< v5 s=     0 SEGMENT        f=-   len=   5319 <compressed segment, self_contained=True>
+< v5 s=  3776 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=  3840 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=  3904 RESULT         f=-   len=     16 Rows cols=4
+< v5 s=  3968 RESULT         f=-   len=     16 Rows cols=28
+< v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    107 <compressed segment, self_contained=True>
+< v5 s=    -1 EVENT          f=-   len=     52 SCHEMA_CHANGE
+< v5 s=     0 SEGMENT        f=-   len=    989 <compressed segment, self_contained=True>
+< v5 s=  4224 RESULT         f=-   len=     69 Rows cols=1
+< v5 s=     0 SEGMENT        f=-   len=    283 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    724 <compressed segment, self_contained=True>
+< v5 s=  4416 RESULT         f=-   len=     16 Rows cols=2
+< v5 s=     0 SEGMENT        f=-   len=   5364 <compressed segment, self_contained=True>
+< v5 s=  4544 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=  4608 RESULT         f=-   len=     16 Rows cols=8
+< v5 s=  4672 RESULT         f=-   len=     16 Rows cols=4
+< v5 s=  4736 RESULT         f=-   len=     16 Rows cols=28
+< v5 s=     0 SEGMENT        f=-   len=    128 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     40 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    160 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    201 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=     35 <compressed segment, self_contained=True>
+< v5 s=     0 SEGMENT        f=-   len=    680 <compressed segment, self_contained=True>

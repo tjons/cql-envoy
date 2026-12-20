@@ -1,0 +1,14 @@
+#cloud-config
+write_files:
+  - path: /etc/ssh/sshd_config.d/99-custom-port.conf
+    owner: root:root
+    permissions: '0644'
+    content: |
+      # Custom port added by cloud-init
+      Port ${ssh_port}
+
+runcmd:
+  - [ bash, -xc, '
+      set -e
+      systemctl restart ssh || systemctl restart sshd
+    ']

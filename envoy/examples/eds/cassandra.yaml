@@ -1,0 +1,50 @@
+# The Cassandra nodes of the test bed as endpoints of the cluster "cassandra", for
+# envoy/examples/envoy-eds.yaml. Envoy reads this file when it starts and again whenever the
+# file is replaced. Replace it by renaming a new file over it (mv), never by writing into it:
+# Envoy must not see half a file. A node that is added here becomes visible to clients, one
+# that is removed disappears from what they are shown; registered clients are told at once.
+#
+# The filter reads from each endpoint's metadata who the node is (host_id) and where clients
+# are told to reach it (advertised_address; advertised_port if it is not the contact port). The
+# endpoint's own address is the node's native address. The metadata is under envoy.lb, where
+# the load balancer reads it too: the cluster's subset selector on host_id is what sends a
+# connection for a node's address to that node. An endpoint without this metadata is not
+# visible to clients.
+#
+# health_status: UNHEALTHY on an endpoint takes the node out as a failed health check does.
+version_info: "1"
+resources:
+- "@type": type.googleapis.com/envoy.config.endpoint.v3.ClusterLoadAssignment
+  cluster_name: cassandra
+  endpoints:
+  - lb_endpoints:
+    - endpoint:
+        address:
+          socket_address:
+            address: 172.30.42.11
+            port_value: 9042
+      metadata:
+        filter_metadata:
+          envoy.lb:
+            host_id: cbdb6f16-e759-4b1d-8cac-5c0513964d9a
+            advertised_address: "172.30.42.51"
+    - endpoint:
+        address:
+          socket_address:
+            address: 172.30.42.12
+            port_value: 9042
+      metadata:
+        filter_metadata:
+          envoy.lb:
+            host_id: 92d54e83-b2fd-4a95-9f95-4ce7542c9ee6
+            advertised_address: "172.30.42.52"
+    - endpoint:
+        address:
+          socket_address:
+            address: 172.30.42.13
+            port_value: 9042
+      metadata:
+        filter_metadata:
+          envoy.lb:
+            host_id: fafdfaff-fb57-4ce7-8de0-e13808e9b4f0
+            advertised_address: "172.30.42.53"
